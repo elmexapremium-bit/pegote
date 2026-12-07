@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -119,14 +120,19 @@ fun HomeScreen(nav: Nav) {
                 }
             }
             Spacer(Modifier.padding(6.dp))
-            Row(Modifier.padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 TabPill("Packs", db.packs.size, tab == 0, Pop.White) { tab = 0 }
                 TabPill("Con sonido", db.clips.size, tab == 1, Pop.Sky) { tab = 1 }
+                TabPill("Explorar", null, tab == 2, Pop.Mint) { tab = 2 }
             }
             Spacer(Modifier.padding(4.dp))
-            if (tab == 0) PacksList(db.packs, added, store, nav) else ClipsGrid(nav, store)
+            when (tab) {
+                0 -> PacksList(db.packs, added, store, nav)
+                1 -> ClipsGrid(nav, store)
+                else -> ExploreTab(nav)
+            }
         }
-        BurstButton(
+        if (tab != 2) BurstButton(
             Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(20.dp),
             color = if (tab == 0) Pop.Red else Pop.Blue,
             onClick = { if (tab == 0) newPack = true else newClip = true },
@@ -171,7 +177,7 @@ fun HomeScreen(nav: Nav) {
 }
 
 @Composable
-private fun TabPill(text: String, count: Int, selected: Boolean, color: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
+private fun TabPill(text: String, count: Int?, selected: Boolean, color: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
     Row(
         Modifier
             .comic(if (selected) color else Pop.Paper.copy(alpha = 0.7f), corner = 50.dp, shadow = if (selected) 4.dp else 0.dp)
@@ -180,9 +186,11 @@ private fun TabPill(text: String, count: Int, selected: Boolean, color: androidx
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text.uppercase(), fontFamily = Bangers, fontSize = 20.sp, color = Pop.Ink)
-        Spacer(Modifier.width(8.dp))
-        Box(Modifier.clip(CircleShape).background(Pop.Ink).padding(horizontal = 7.dp, vertical = 1.dp)) {
-            Text("$count", color = Pop.Yellow, fontWeight = FontWeight.Black, fontSize = 12.sp)
+        if (count != null) {
+            Spacer(Modifier.width(8.dp))
+            Box(Modifier.clip(CircleShape).background(Pop.Ink).padding(horizontal = 7.dp, vertical = 1.dp)) {
+                Text("$count", color = Pop.Yellow, fontWeight = FontWeight.Black, fontSize = 12.sp)
+            }
         }
     }
 }

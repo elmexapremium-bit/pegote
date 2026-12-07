@@ -53,11 +53,10 @@ class VideoSource(ctx: Context, uri: Uri) : FrameSource {
 }
 
 @Suppress("DEPRECATION")
-class GifSource(ctx: Context, uri: Uri) : FrameSource {
-    private val movie: Movie = ctx.contentResolver.openInputStream(uri)!!.use { s ->
-        val bytes = s.readBytes()
-        Movie.decodeByteArray(bytes, 0, bytes.size) ?: throw IllegalArgumentException("GIF no válido")
-    }
+class GifSource(bytes: ByteArray) : FrameSource {
+    constructor(ctx: Context, uri: Uri) : this(ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() })
+
+    private val movie: Movie = Movie.decodeByteArray(bytes, 0, bytes.size) ?: throw IllegalArgumentException("GIF no válido")
     override val durationMs = movie.duration().let { if (it <= 0) 1000 else it }
     override val width = movie.width().coerceAtLeast(1)
     override val height = movie.height().coerceAtLeast(1)

@@ -29,6 +29,65 @@ object Ai {
     class Mask(val w: Int, val h: Int, val v: FloatArray) {
         fun at(x: Int, y: Int) = v[y.coerceIn(0, h - 1) * w + x.coerceIn(0, w - 1)]
 
+        /**
+         * Rellena los "agujeros" de la silueta: gafas de sol, gorras, auriculares, piercings…
+         * El modelo a veces los toma por fondo; si están rodeados por la persona, son persona.
+         * Antes se cierran los huecos estrechos (patillas, montura) para que el fondo no se cuele.
+         */
+        fun fillHoles(): Mask {
+            val n = w * h
+            val p = BooleanArray(n) { v[it] >= 0.5f }
+            val r = maxOf(2, minOf(w, h) / 70)
+            val closed = erode(dilate(p, r), r)
+            val outside = BooleanArray(n)
+            val stack = IntArray(n)
+            var sp = 0
+            fun seed(i: Int) { if (!closed[i] && !outside[i]) { outside[i] = true; stack[sp++] = i } }
+            for (x in 0 until w) { seed(x); seed((h - 1) * w + x) }
+            for (y in 0 until h) { seed(y * w); seed(y * w + w - 1) }
+            while (sp > 0) {
+                val i = stack[--sp]
+                val x = i % w; val y = i / w
+                if (x > 0) seed(i - 1)
+                if (x < w - 1) seed(i + 1)
+                if (y > 0) seed(i - w)
+                if (y < h - 1) seed(i + w)
+            }
+            val out = FloatArray(n) { if (outside[it]) v[it] else maxOf(v[it], 1f) }
+            return Mask(w, h, out)
+        }
+
+        private fun dilate(src: BooleanArray, r: Int): BooleanArray {
+            val tmp = BooleanArray(src.size)
+            for (y in 0 until h) {
+                var count = 0
+                val row = y * w
+                for (x in 0 until minOf(r, w)) if (src[row + x]) count++
+                for (x in 0 until w) {
+                    if (x + r < w && src[row + x + r]) count++
+                    if (x - r - 1 >= 0 && src[row + x - r - 1]) count--
+                    tmp[row + x] = count > 0
+                }
+            }
+            val out = BooleanArray(src.size)
+            for (x in 0 until w) {
+                var count = 0
+                for (y in 0 until minOf(r, h)) if (tmp[y * w + x]) count++
+                for (y in 0 until h) {
+                    if (y + r < h && tmp[(y + r) * w + x]) count++
+                    if (y - r - 1 >= 0 && tmp[(y - r - 1) * w + x]) count--
+                    out[y * w + x] = count > 0
+                }
+            }
+            return out
+        }
+
+        private fun erode(src: BooleanArray, r: Int): BooleanArray {
+            val inv = BooleanArray(src.size) { !src[it] }
+            val d = dilate(inv, r)
+            return BooleanArray(src.size) { !d[it] }
+        }
+
         /** Bitmap con alfa = máscara (bordes suaves), escalado al tamaño pedido. */
         fun toAlpha(tw: Int, th: Int, invert: Boolean = false): Bitmap {
             val px = IntArray(w * h)
@@ -84,8 +143,8 @@ object Ai {
         return if (masks.size > 1) {
             // Multiclase: 0 = fondo; el resto (pelo, piel, ropa…) es la persona.
             val bg = read(masks[0])
-            Mask(bg.w, bg.h, FloatArray(bg.v.size) { 1f - bg.v[it] })
-        } else read(masks[0])
+            Mask(bg.w, bg.h, FloatArray(bg.v.size) { 1f - bg.v[it] }).fillHoles()
+        } else read(masks[0]).fillHoles()
     }
 
     /** Máscara del objeto que hay bajo el punto (x, y) en píxeles de la imagen. */
@@ -98,7 +157,7 @@ object Ai {
         val m = read(res.confidenceMasks().get().last())
         // Por si el modelo devuelve la máscara al revés: el punto tocado debe quedar dentro.
         val inside = m.at((x / bmp.width * m.w).toInt(), (y / bmp.height * m.h).toInt())
-        return if (inside >= 0.5f) m else Mask(m.w, m.h, FloatArray(m.v.size) { 1f - m.v[it] })
+        return (if (inside >= 0.5f) m else Mask(m.w, m.h, FloatArray(m.v.size) { 1f - m.v[it] })).fillHoles()
     }
 
     /** Copia de [src] con todo lo que no es persona transparente. */

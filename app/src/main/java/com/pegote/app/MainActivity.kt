@@ -51,6 +51,7 @@ sealed interface Screen {
     data class SoundMaker(val source: SoundSource) : Screen
     data class Clip(val clipId: String) : Screen
     data object Settings : Screen
+    data class SignalPack(val id: String, val key: String, val title: String, val author: String) : Screen
 }
 
 /** Navegación mínima y avisos en globo compartidos por todas las pantallas. */
@@ -111,6 +112,7 @@ fun App(nav: Nav) {
             is Screen.SoundMaker -> SoundMakerScreen(nav, s.source)
             is Screen.Clip -> ClipScreen(nav, s.clipId)
             Screen.Settings -> SettingsScreen(nav)
+            is Screen.SignalPack -> com.pegote.app.ui.SignalPackScreen(nav, s.id, s.key, s.title, s.author)
         }
         val msg = nav.toast.value
         LaunchedEffect(msg) {

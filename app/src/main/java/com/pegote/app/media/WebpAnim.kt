@@ -80,6 +80,17 @@ object WebpAnim {
         return all.bytes.toByteArray()
     }
 
+    /** Tamaño del lienzo (ancho, alto) o null si no es WebP. */
+    fun canvasSize(webp: ByteArray): Pair<Int, Int>? = try {
+        val vp8x = parseChunks(webp).firstOrNull { it.fourcc == "VP8X" }?.data
+        if (vp8x != null) (u24(vp8x, 4) + 1) to (u24(vp8x, 7) + 1)
+        else BitmapFactory.Options().let { o ->
+            o.inJustDecodeBounds = true; BitmapFactory.decodeByteArray(webp, 0, webp.size, o); o.outWidth to o.outHeight
+        }
+    } catch (e: Exception) {
+        null
+    }
+
     fun isAnimated(webp: ByteArray): Boolean = try {
         parseChunks(webp).any { it.fourcc == "ANMF" }
     } catch (e: Exception) {
