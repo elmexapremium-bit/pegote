@@ -233,6 +233,7 @@ private fun SignalList(nav: Nav, query: String) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
                         if (p.featured) Badge("⭐ DESTACADO", Pop.Yellow)
                         if (p.animated) Badge("ANIMADO", Pop.Pink)
+                        if (p.nsfw) Badge("+18", Pop.Red)
                     }
                 }
             }

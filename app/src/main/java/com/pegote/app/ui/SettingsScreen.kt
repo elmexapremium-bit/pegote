@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import com.pegote.app.BuildConfig
 import com.pegote.app.Nav
 import com.pegote.app.data.Backup
+import com.pegote.app.data.SignalStickers
 import com.pegote.app.update.AppRelease
 import com.pegote.app.update.AppUpdater
 import com.pegote.app.update.UpdateCheck
@@ -52,6 +53,8 @@ fun SettingsScreen(nav: Nav) {
     var last by remember { mutableLongStateOf(Backup.lastBackup(ctx)) }
     var update by remember { mutableStateOf<UpdateCheck?>(null) }
     var dl by remember { mutableStateOf<Float?>(null) }
+    var adult by remember { mutableStateOf(SignalStickers.showAdult(ctx)) }
+    var askAdult by remember { mutableStateOf(false) }
 
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri != null) scope.launch {
@@ -153,6 +156,18 @@ fun SettingsScreen(nav: Nav) {
                     }
                 }
                 VSpace(18.dp)
+                Panel("Explorar", Pop.Paper) {
+                    Text(
+                        "Packs para adultos (+18) de la galería de Signal. Están ocultos por defecto; si los activas, salen marcados con «+18».",
+                        fontSize = 14.sp,
+                    )
+                    VSpace(10.dp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ComicChip("Ocultos", !adult, Pop.Yellow) { adult = false; SignalStickers.setShowAdult(ctx, false) }
+                        ComicChip("Mostrar +18", adult, Pop.Red) { if (!adult) askAdult = true }
+                    }
+                }
+                VSpace(18.dp)
                 Panel("Actualizaciones", Pop.White) {
                     Text("Versión ${BuildConfig.VERSION_NAME}", fontWeight = FontWeight.Black)
                     VSpace(8.dp)
@@ -182,6 +197,9 @@ fun SettingsScreen(nav: Nav) {
             }
         }
     }
+    if (askAdult) AdultConfirm({ askAdult = false }) {
+        askAdult = false; adult = true; SignalStickers.setShowAdult(ctx, true)
+    }
 }
 
 fun installUpdate(
@@ -202,6 +220,10 @@ fun installUpdate(
         onProgress(null)
     }
 }
+
+@Composable
+private fun AdultConfirm(onDismiss: () -> Unit, onOk: () -> Unit) =
+    ConfirmDialog("¿Mostrar +18?", "Confirmas que eres mayor de edad. Podrás volver a ocultarlos aquí cuando quieras.", "Soy mayor", onDismiss, onOk)
 
 @Composable
 private fun Panel(title: String, color: Color, content: @Composable ColumnScope.() -> Unit) {

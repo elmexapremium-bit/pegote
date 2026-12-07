@@ -139,6 +139,7 @@ data class SignalPack(
     val tags: List<String>,
     val featured: Boolean,
     val views: Int,
+    val nsfw: Boolean = false,
 )
 
 data class SignalSticker(val id: Int, val emoji: String)
@@ -147,6 +148,10 @@ data class SignalManifest(val title: String, val author: String, val stickers: L
 object SignalStickers {
     const val CREDIT = "Packs de la galería comunitaria signalstickers.org; los dibujos son de sus autores (uso personal)."
 
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("explorar", Context.MODE_PRIVATE)
+    fun showAdult(ctx: Context) = prefs(ctx).getBoolean("adultos", false)
+    fun setShowAdult(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("adultos", on).apply()
+
     suspend fun list(ctx: Context): List<SignalPack> {
         val arr = JSONArray(String(Net.get(ctx, "https://api.signalstickers.org/v2/packs", 86_400_000L)))
         val out = ArrayList<SignalPack>(arr.length())
@@ -154,7 +159,8 @@ object SignalStickers {
             val o = arr.getJSONObject(i)
             val m = o.optJSONObject("manifest") ?: continue
             val meta = o.optJSONObject("meta") ?: continue
-            if (meta.optBoolean("nsfw")) continue
+            val nsfw = meta.optBoolean("nsfw")
+            if (nsfw && !showAdult(ctx)) continue
             val tags = meta.optJSONArray("tags")?.let { t -> List(t.length()) { t.getString(it) } } ?: emptyList()
             out += SignalPack(
                 id = meta.getString("id"), key = meta.getString("key"),
@@ -162,6 +168,7 @@ object SignalStickers {
                 coverId = m.optInt("cover_id", 0), animated = meta.optBoolean("animated"),
                 tags = tags, featured = meta.optBoolean("editorschoice"),
                 views = meta.optInt("hotviews", meta.optInt("totalviews", 0)),
+                nsfw = nsfw,
             )
         }
         return out.sortedWith(compareByDescending<SignalPack> { it.featured }.thenByDescending { it.views })
