@@ -295,6 +295,11 @@ fun SoundMakerScreen(nav: Nav, sourceSpec: SoundSource) {
                 }
                 SectionLabel("Fondo")
                 ChipRow(BG_CHOICES.drop(1), layout.background) { layout = layout.copy(background = it) }
+                if (isVideo) {
+                    Row(Modifier.padding(bottom = 12.dp)) {
+                        ComicChip("🤖 Solo la persona (IA)", layout.cutPerson, Pop.Sky) { layout = layout.copy(cutPerson = !layout.cutPerson) }
+                    }
+                }
                 SectionLabel("Encuadre")
                 ChipRow(Fit.entries.map { it to it.label }, layout.fit) { layout = layout.copy(fit = it) }
                 Hint("WhatsApp suele limitar el sonido a unos segundos: si es largo, lo recortará en su editor.")

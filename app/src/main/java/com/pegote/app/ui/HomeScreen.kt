@@ -132,9 +132,9 @@ fun HomeScreen(nav: Nav) {
         ) { Icon(Icons.Rounded.Add, "Nuevo", tint = Pop.White, modifier = Modifier.size(38.dp)) }
     }
 
-    if (newPack) NewPackDialog(onDismiss = { newPack = false }) { n, a, anim ->
+    if (newPack) NewPackDialog(onDismiss = { newPack = false }) { n, a ->
         newPack = false
-        val p = store.createPack(n, a, anim)
+        val p = store.createPack(n, a)
         nav.go(Screen.PackDetail(p.id))
     }
     if (newClip) ComicDialog("Sticker con sonido", { newClip = false }) {
@@ -207,7 +207,7 @@ private fun PacksList(packs: List<Pack>, added: Set<String>, store: Store, nav: 
 
 @Composable
 private fun PackCard(p: Pack, added: Boolean, dir: File, tilt: Float, onClick: () -> Unit) {
-    val accent = if (p.animated) Pop.Pink else Pop.Sky
+    val accent = when { p.mixed -> Pop.Yellow; p.animated -> Pop.Pink; else -> Pop.Sky }
     Column(
         Modifier.fillMaxWidth().rotate(tilt).comic(Pop.White, corner = 16.dp, shadow = 6.dp).clickable(onClick = onClick),
     ) {
@@ -222,7 +222,7 @@ private fun PackCard(p: Pack, added: Boolean, dir: File, tilt: Float, onClick: (
             Column(Modifier.weight(1f)) {
                 Text(p.name, fontFamily = Bangers, fontSize = 24.sp, color = Pop.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    "${p.stickers.size}/${Pack.MAX_STICKERS} · ${if (p.animated) "animado" else "estático"} · ${p.author}",
+                    "${p.stickers.size}/${Pack.MAX_STICKERS} · ${packKind(p)} · ${p.author}",
                     fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Pop.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -297,9 +297,7 @@ private fun SharedDialog(nav: Nav, store: Store, uri: Uri, type: String) {
     val isVideo = type.startsWith("video/")
     val isGif = type == "image/gif"
     val dismiss = { nav.shared.value = null }
-    val ok = db.packs.filter { p ->
-        p.stickers.size < Pack.MAX_STICKERS && (if (isVideo || isGif) p.animated else true)
-    }
+    val ok = db.packs.filter { p -> p.stickers.size < Pack.MAX_STICKERS }
     ComicDialog("¿Dónde lo pego?", dismiss) {
         if (isVideo) {
             ComicButton("🔊 Sticker con sonido", Modifier.fillMaxWidth(), color = Pop.Sky) {
@@ -316,20 +314,27 @@ private fun SharedDialog(nav: Nav, store: Store, uri: Uri, type: String) {
                             nav.go(Screen.PackDetail(p.id))
                             when {
                                 isVideo -> nav.go(Screen.AnimEditor(p.id, uri, gif = false))
-                                isGif && p.animated -> nav.go(Screen.AnimEditor(p.id, uri, gif = true))
-                                else -> nav.go(Screen.StaticEditor(p.id, uri, animate = p.animated))
+                                isGif -> nav.go(Screen.AnimEditor(p.id, uri, gif = true))
+                                else -> nav.go(Screen.StaticEditor(p.id, uri, animate = false))
                             }
                         }
                         .padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(p.name, fontFamily = Bangers, fontSize = 20.sp, modifier = Modifier.weight(1f))
-                    Text(if (p.animated) "animado" else "estático", fontSize = 12.sp, color = Pop.Muted)
+                    Text(packKind(p), fontSize = 12.sp, color = Pop.Muted)
                 }
             }
         }
-        if (ok.isEmpty()) Text("Crea antes un pack ${if (isVideo || isGif) "animado" else ""} para usarlo.", color = Pop.Ink)
+        if (ok.isEmpty()) Text("Crea antes un pack para usarlo.", color = Pop.Ink)
         VSpace(10.dp)
         ComicButton("Cancelar", color = Pop.White, small = true, onClick = dismiss)
     }
+}
+
+fun packKind(p: Pack) = when {
+    p.stickers.isEmpty() -> "vacío"
+    p.mixed -> "mixto"
+    p.animated -> "animado"
+    else -> "estático"
 }

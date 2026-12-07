@@ -11,19 +11,26 @@ import java.util.UUID
 data class Sticker(
     val file: String,
     val emojis: List<String> = listOf("😀"),
+    val animated: Boolean = false,
 )
 
 data class Pack(
     val id: String,
     val name: String,
     val author: String,
-    val animated: Boolean,
     val stickers: List<Sticker> = emptyList(),
     val trayFile: String? = null,
     val dataVersion: Int = 1,
     val createdAt: Long = System.currentTimeMillis(),
 ) {
     val ready get() = stickers.size >= MIN_STICKERS && trayFile != null
+
+    /**
+     * WhatsApp no mezcla fijos y animados en un pack. Pegote sí: si hay alguno animado, el pack
+     * se entrega como animado y los fijos se envían como animación quieta (ver StickerProvider).
+     */
+    val animated get() = stickers.any { it.animated }
+    val mixed get() = animated && stickers.any { !it.animated }
     companion object {
         const val MIN_STICKERS = 3
         const val MAX_STICKERS = 30
@@ -76,9 +83,9 @@ class Store private constructor(private val ctx: Context) {
     }
 
     @Synchronized
-    fun createPack(name: String, author: String, animated: Boolean): Pack {
+    fun createPack(name: String, author: String): Pack {
         val id = "p" + UUID.randomUUID().toString().replace("-", "").take(16)
-        val p = Pack(id, name.trim().ifEmpty { "Mi pack" }, author.trim().ifEmpty { "Pegote" }, animated)
+        val p = Pack(id, name.trim().ifEmpty { "Mi pack" }, author.trim().ifEmpty { "Pegote" })
         packDir(id)
         commit(_db.value.copy(packs = _db.value.packs + p))
         return p
@@ -110,7 +117,8 @@ class Store private constructor(private val ctx: Context) {
             stickerFile(packId, tray).writeBytes(trayPng)
         }
         val t = tray
-        updatePack(packId) { it.copy(stickers = it.stickers + Sticker(name, emojis.ifEmpty { listOf("😀") }), trayFile = t) }
+        val anim = com.pegote.app.media.WebpAnim.isAnimated(webp)
+        updatePack(packId) { it.copy(stickers = it.stickers + Sticker(name, emojis.ifEmpty { listOf("😀") }, anim), trayFile = t) }
         return true
     }
 
@@ -124,6 +132,7 @@ class Store private constructor(private val ctx: Context) {
 
     fun removeSticker(packId: String, file: String) {
         stickerFile(packId, file).delete()
+        stickerFile(packId, animName(file)).delete()
         updatePack(packId) { it.copy(stickers = it.stickers.filterNot { s -> s.file == file }) }
     }
 
@@ -177,6 +186,9 @@ class Store private constructor(private val ctx: Context) {
     }
 
     companion object {
+        /** Nombre de la versión "animación quieta" de un sticker fijo. */
+        fun animName(file: String) = file.removeSuffix(".webp") + "_a.webp"
+
         @Volatile private var instance: Store? = null
         fun get(ctx: Context): Store =
             instance ?: synchronized(this) { instance ?: Store(ctx.applicationContext).also { instance = it } }
@@ -187,12 +199,12 @@ class Store private constructor(private val ctx: Context) {
                 db.packs.forEach { p ->
                     put(JSONObject().apply {
                         put("id", p.id); put("name", p.name); put("author", p.author)
-                        put("animated", p.animated); put("tray", p.trayFile ?: "")
+                        put("tray", p.trayFile ?: "")
                         put("dataVersion", p.dataVersion); put("createdAt", p.createdAt)
                         put("stickers", JSONArray().apply {
                             p.stickers.forEach { s ->
                                 put(JSONObject().apply {
-                                    put("file", s.file); put("emojis", JSONArray(s.emojis))
+                                    put("file", s.file); put("emojis", JSONArray(s.emojis)); put("animated", s.animated)
                                 })
                             }
                         })
@@ -215,17 +227,18 @@ class Store private constructor(private val ctx: Context) {
                 for (i in 0 until arr.length()) {
                     val p = arr.getJSONObject(i)
                     val st = mutableListOf<Sticker>()
+                    val legacyAnimated = p.optBoolean("animated")
                     p.optJSONArray("stickers")?.let { sa ->
                         for (j in 0 until sa.length()) {
                             val s = sa.getJSONObject(j)
                             val em = mutableListOf<String>()
                             s.optJSONArray("emojis")?.let { ea -> for (k in 0 until ea.length()) em += ea.getString(k) }
-                            st += Sticker(s.getString("file"), em)
+                            st += Sticker(s.getString("file"), em, s.optBoolean("animated", legacyAnimated))
                         }
                     }
                     packs += Pack(
                         id = p.getString("id"), name = p.optString("name"), author = p.optString("author"),
-                        animated = p.optBoolean("animated"), stickers = st,
+                        stickers = st,
                         trayFile = p.optString("tray").ifEmpty { null },
                         dataVersion = p.optInt("dataVersion", 1), createdAt = p.optLong("createdAt"),
                     )

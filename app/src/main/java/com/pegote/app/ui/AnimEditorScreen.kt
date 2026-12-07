@@ -162,6 +162,17 @@ fun AnimEditorScreen(nav: Nav, packId: String, uri: Uri, gif: Boolean) {
                 ChipRow(listOf(0.5f to "×0,5", 1f to "×1", 1.5f to "×1,5", 2f to "×2"), speed) { speed = it; result = null }
                 SectionLabel("Fluidez")
                 ChipRow(listOf(8 to "8 fps", 10 to "10 fps", 12 to "12 fps", 15 to "15 fps"), fps) { fps = it; result = null }
+                SectionLabel("Recorte con IA")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp, bottom = 6.dp)) {
+                    ComicChip("🤖 Solo la persona", layout.cutPerson, Pop.Sky) {
+                        layout = layout.copy(cutPerson = !layout.cutPerson, background = AColor.TRANSPARENT); result = null
+                    }
+                    if (layout.cutPerson) ComicChip("Borde blanco", layout.outline, Pop.Yellow) {
+                        layout = layout.copy(outline = !layout.outline); result = null
+                    }
+                }
+                Text("Quita el fondo en cada fotograma: cara y cuerpo, aunque salgan a medias. Tarda un poco más.", fontSize = 12.sp, color = Pop.Ink)
+                VSpace(10.dp)
                 SectionLabel("Encuadre")
                 ChipRow(Fit.entries.map { it to it.label }, layout.fit) { layout = layout.copy(fit = it); result = null }
                 SectionLabel("Fondo")

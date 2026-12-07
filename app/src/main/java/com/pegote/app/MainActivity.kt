@@ -71,6 +71,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        com.pegote.app.media.Ai.init(this)
         Compose512.setFont(androidx.core.content.res.ResourcesCompat.getFont(this, R.font.bangers))
         handleShare(intent)
         setContent {

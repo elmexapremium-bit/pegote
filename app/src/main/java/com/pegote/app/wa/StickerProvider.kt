@@ -11,6 +11,7 @@ import android.os.ParcelFileDescriptor
 import com.pegote.app.BuildConfig
 import com.pegote.app.data.Pack
 import com.pegote.app.data.Store
+import com.pegote.app.media.WebpAnim
 import java.io.File
 
 /**
@@ -76,8 +77,20 @@ class StickerProvider : ContentProvider() {
         val name = seg.last()
         // Sin rutas raras: solo nombres de archivo simples dentro de la carpeta del pack.
         if (name.contains('/') || name.contains("..") || packId.contains("..")) return null
-        val f = File(Store.get(context!!).root, "packs/$packId/$name")
+        val store = Store.get(context!!)
+        var f = File(store.root, "packs/$packId/$name")
         if (!f.exists()) return null
+        // Pack mezclado: los stickers fijos se entregan como animación de 2 fotogramas iguales.
+        val pack = store.db.value.packs.firstOrNull { it.id == packId }
+        val sticker = pack?.stickers?.firstOrNull { it.file == name }
+        if (pack != null && pack.animated && sticker != null && !sticker.animated) {
+            val a = File(store.root, "packs/$packId/${Store.animName(name)}")
+            if (!a.exists() || a.lastModified() < f.lastModified()) {
+                val still = f.readBytes()
+                a.writeBytes(WebpAnim.assemble(listOf(still, still), listOf(1000, 1000), 512, 512))
+            }
+            f = a
+        }
         val pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
         return AssetFileDescriptor(pfd, 0, AssetFileDescriptor.UNKNOWN_LENGTH)
     }

@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.sp
 import com.pegote.app.Nav
 import com.pegote.app.R
 import com.pegote.app.data.Store
+import com.pegote.app.media.Ai
 import com.pegote.app.media.Effect
 import com.pegote.app.media.Encode
 import kotlinx.coroutines.Dispatchers
@@ -83,7 +84,7 @@ import kotlin.math.min
 import kotlin.math.sin
 
 enum class Tool(val label: String) {
-    MOVE("✋ Mover"), ERASE("🧽 Borrar"), RESTORE("🖌️ Recuperar"), LASSO("✂️ Recortar"),
+    AI("🤖 Recorte IA"), MOVE("✋ Mover"), ERASE("🧽 Borrar"), RESTORE("🖌️ Recuperar"), LASSO("✂️ Recortar"),
     WAND("🪄 Varita"), TEXT("🔤 Texto"), BORDER("⬜ Borde"),
 }
 
@@ -100,6 +101,38 @@ class StickerDoc(val source: Bitmap) {
     var outline = 10f
     var outlineColor = AColor.WHITE
     private val undo = ArrayDeque<Bitmap>()
+    /** Ya se ha recortado algo con IA: los siguientes toques añaden en vez de sustituir. */
+    var aiKept = false
+
+    /** Aplica una máscara de IA (alfa, tamaño de la imagen). */
+    fun applyMask(alpha: Bitmap, union: Boolean) {
+        val dstIn = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
+        if (!union) {
+            ACanvas(work).drawBitmap(alpha, 0f, 0f, dstIn)
+        } else {
+            val add = source.copy(Bitmap.Config.ARGB_8888, true)
+            ACanvas(add).drawBitmap(alpha, 0f, 0f, dstIn)
+            ACanvas(work).drawBitmap(add, 0f, 0f, null)
+            add.recycle()
+        }
+        aiKept = true
+    }
+
+    /** Encaja lo que queda visible en el lienzo (tras recortar). */
+    fun fitVisible() {
+        val w = work.width; val h = work.height
+        val px = IntArray(w * h); work.getPixels(px, 0, w, 0, 0, w, h)
+        var x0 = w; var y0 = h; var x1 = -1; var y1 = -1
+        for (y in 0 until h) for (x in 0 until w) if ((px[y * w + x] ushr 24) > 20) {
+            if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y
+        }
+        if (x1 < 0) return
+        val bw = (x1 - x0 + 1).toFloat(); val bh = (y1 - y0 + 1).toFloat()
+        rotation = 0f
+        scale = min(440f / bw, 440f / bh)
+        offX = -((x0 + x1) / 2f - w / 2f) * scale
+        offY = -((y0 + y1) / 2f - h / 2f) * scale
+    }
 
     init {
         // Encajar con margen de 16 px, como recomienda WhatsApp.
@@ -297,7 +330,7 @@ fun StaticEditorScreen(nav: Nav, packId: String, uri: Uri, animate: Boolean) {
         }
     }
     var tick by remember { mutableIntStateOf(0) }
-    var tool by remember { mutableStateOf(Tool.MOVE) }
+    var tool by remember { mutableStateOf(Tool.AI) }
     var brush by remember { mutableFloatStateOf(26f) }
     var tolerance by remember { mutableFloatStateOf(28f) }
     var lassoPts by remember { mutableStateOf<List<Offset>>(emptyList()) }
@@ -335,6 +368,20 @@ fun StaticEditorScreen(nav: Nav, packId: String, uri: Uri, animate: Boolean) {
                             .pointerInput(tool) {
                                 val k = { size.width / 512f }
                                 when (tool) {
+                                    Tool.AI -> detectTapGestures { o ->
+                                        val q = d.toImage(o.x / k(), o.y / k())
+                                        scope.launch {
+                                            busy = true
+                                            val ok = withContext(Dispatchers.Default) {
+                                                try {
+                                                    val m = Ai.objectMask(d.source, q[0], q[1]).toAlpha(d.source.width, d.source.height)
+                                                    d.pushUndo(); d.applyMask(m, union = d.aiKept); m.recycle(); true
+                                                } catch (e: Throwable) { false }
+                                            }
+                                            busy = false; tick++
+                                            if (!ok) nav.say("La IA no ha podido con esta imagen")
+                                        }
+                                    }
                                     Tool.MOVE, Tool.BORDER -> detectTransformGestures { _, pan, zoom, rot ->
                                         d.offX += pan.x / k(); d.offY += pan.y / k()
                                         d.scale = (d.scale * zoom).coerceIn(0.05f, 20f)
@@ -429,6 +476,25 @@ fun StaticEditorScreen(nav: Nav, packId: String, uri: Uri, animate: Boolean) {
                 VSpace(10.dp)
                 Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
                     when (tool) {
+                        Tool.AI -> {
+                            Hint("Toca a la persona, mascota u objeto que quieras quedarte. Toca más cosas para añadirlas. Luego repasa con Borrar o Recuperar.")
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                ComicButton("🧍 Recortar persona", small = true, color = Pop.Sky) {
+                                    scope.launch {
+                                        busy = true
+                                        val ok = withContext(Dispatchers.Default) {
+                                            try {
+                                                val m = Ai.personMask(d.source).toAlpha(d.source.width, d.source.height)
+                                                d.pushUndo(); d.applyMask(m, union = false); m.recycle(); d.fitVisible(); true
+                                            } catch (e: Throwable) { false }
+                                        }
+                                        busy = false; tick++
+                                        nav.say(if (ok) "¡Recortado! Repasa los bordes si hace falta" else "No he encontrado a nadie")
+                                    }
+                                }
+                                ComicButton("Encajar", small = true, color = Pop.White) { d.fitVisible(); tick++ }
+                            }
+                        }
                         Tool.MOVE -> Hint("Arrastra para mover, pellizca para hacer zoom y gira con dos dedos.")
                         Tool.ERASE, Tool.RESTORE -> {
                             Hint(if (tool == Tool.ERASE) "Pasa el dedo para borrar." else "Pasa el dedo para recuperar lo borrado.")

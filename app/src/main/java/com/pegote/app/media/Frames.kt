@@ -99,6 +99,9 @@ data class Layout(
     val captionPos: Caption = Caption.BOTTOM,
     val captionColor: Int = Color.WHITE,
     val round: Boolean = false,
+    /** Recorta a la persona con IA (el fondo se queda transparente o del color elegido). */
+    val cutPerson: Boolean = false,
+    val outline: Boolean = false,
 )
 
 object Compose512 {
@@ -113,15 +116,27 @@ object Compose512 {
             c.clipPath(path)
         }
         if (layout.background != Color.TRANSPARENT) c.drawColor(layout.background)
-        if (src != null) {
-            val sw = src.width.toFloat()
-            val sh = src.height.toFloat()
+        val cut = if (src != null && layout.cutPerson) {
+            try { Ai.cutPerson(src) } catch (e: Throwable) { null }
+        } else null
+        val img = cut ?: src
+        if (img != null) {
+            val sw = img.width.toFloat()
+            val sh = img.height.toFloat()
             val s = if (layout.fit == Fit.CROP) max(512f / sw, 512f / sh) else min(512f / sw, 512f / sh)
             val w = sw * s
             val h = sh * s
-            c.drawBitmap(src, null, RectF((512 - w) / 2, (512 - h) / 2, (512 + w) / 2, (512 + h) / 2), Paint(Paint.FILTER_BITMAP_FLAG))
+            c.drawBitmap(img, null, RectF((512 - w) / 2, (512 - h) / 2, (512 + w) / 2, (512 + h) / 2), Paint(Paint.FILTER_BITMAP_FLAG))
         }
+        cut?.recycle()
         if (layout.caption.isNotBlank()) drawCaption(c, layout.caption, layout.captionPos, layout.captionColor)
+        if (layout.outline && layout.background == Color.TRANSPARENT) {
+            // Para el borde se encoge un poco y así no se corta.
+            val shrunk = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888)
+            Canvas(shrunk).drawBitmap(out, null, RectF(20f, 20f, 492f, 492f), Paint(Paint.FILTER_BITMAP_FLAG))
+            out.recycle()
+            return Encode.withOutline(shrunk, 9f).also { shrunk.recycle() }
+        }
         return out
     }
 

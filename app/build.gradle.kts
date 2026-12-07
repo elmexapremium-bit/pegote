@@ -25,6 +25,8 @@ android {
         val authority = "com.pegote.app.stickercontentprovider"
         manifestPlaceholders["stickerAuthority"] = authority
         buildConfigField("String", "STICKER_AUTHORITY", "\"$authority\"")
+        // La IA (MediaPipe) trae librerías nativas: solo las de móviles ARM.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     // La clave de firma llega por secretos de GitHub (nunca se guarda en el repo).
@@ -66,7 +68,7 @@ android {
     }
     // Los stickers WebP no deben recomprimirse.
     androidResources {
-        noCompress += listOf("webp")
+        noCompress += listOf("webp", "tflite")
     }
 }
 
@@ -82,4 +84,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+
+    // Recorte con IA en el propio móvil (sin conexión ni cuentas). Los modelos se descargan al compilar.
+    implementation("com.google.mediapipe:tasks-vision:0.10.21")
 }

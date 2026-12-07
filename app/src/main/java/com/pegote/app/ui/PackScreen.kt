@@ -84,11 +84,12 @@ fun PackScreen(nav: Nav, packId: String) {
         value = pack.ready && withContext(Dispatchers.IO) { WhatsApp.isAdded(ctx, pack.id) }
     }
 
+    var withEffect by remember { mutableStateOf(false) }
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             val gif = ctx.contentResolver.getType(uri) == "image/gif"
-            if (gif && pack.animated) nav.go(Screen.AnimEditor(pack.id, uri, gif = true))
-            else nav.go(Screen.StaticEditor(pack.id, uri, animate = pack.animated))
+            if (gif) nav.go(Screen.AnimEditor(pack.id, uri, gif = true))
+            else nav.go(Screen.StaticEditor(pack.id, uri, animate = withEffect))
         }
     }
     val pickVideo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -110,12 +111,11 @@ fun PackScreen(nav: Nav, packId: String) {
     val full = pack.stickers.size >= Pack.MAX_STICKERS
     fun onAdd() {
         if (full) { nav.say("Ya tienes ${Pack.MAX_STICKERS}: es el máximo de WhatsApp."); return }
-        if (pack.animated) addMenu = true
-        else pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        addMenu = true
     }
 
     Box(Modifier.fillMaxSize()) {
-        Halftone(base = if (pack.animated) Pop.Pink else Pop.Sky, dot = Pop.Ink.copy(alpha = 0.10f))
+        Halftone(base = when { pack.mixed -> Pop.Yellow; pack.animated -> Pop.Pink; else -> Pop.Sky }, dot = Pop.Ink.copy(alpha = 0.10f))
         Column(Modifier.fillMaxSize()) {
             ComicTopBar(pack.name, onBack = { nav.back() }) {
                 RoundIconButton(Icons.Rounded.Edit, desc = "Editar") { editInfo = true }
@@ -124,13 +124,18 @@ fun PackScreen(nav: Nav, packId: String) {
             Row(Modifier.padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.comic(Pop.Yellow, corner = 8.dp, shadow = 3.dp, border = 2.5.dp).padding(horizontal = 10.dp, vertical = 4.dp)) {
                     Text(
-                        "${pack.stickers.size}/${Pack.MAX_STICKERS} · ${if (pack.animated) "ANIMADO" else "ESTÁTICO"}",
+                        "${pack.stickers.size}/${Pack.MAX_STICKERS} · ${packKind(pack).uppercase()}",
                         fontFamily = Bangers, fontSize = 17.sp,
                     )
                 }
                 Spacer(Modifier.size(10.dp))
                 Text("de ${pack.author}", fontWeight = FontWeight.Bold, color = Pop.Ink, fontSize = 14.sp)
             }
+            if (pack.mixed) Text(
+                "Pack mixto: en WhatsApp los fijos irán como animados quietos (WhatsApp no deja mezclarlos de otra forma).",
+                fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Pop.Ink,
+                modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 8.dp),
+            )
             LazyVerticalGrid(
                 GridCells.Fixed(3),
                 Modifier.weight(1f),
@@ -197,6 +202,11 @@ fun PackScreen(nav: Nav, packId: String) {
     }
 
     if (addMenu) ComicDialog("Nuevo sticker", { addMenu = false }) {
+        ComicButton("📷 Foto o imagen", Modifier.fillMaxWidth(), color = Pop.White) {
+            addMenu = false; withEffect = false
+            pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        }
+        VSpace(10.dp)
         ComicButton("🎬 Desde un vídeo", Modifier.fillMaxWidth(), color = Pop.Pink) {
             addMenu = false; pickVideo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
         }
@@ -206,7 +216,7 @@ fun PackScreen(nav: Nav, packId: String) {
         }
         VSpace(10.dp)
         ComicButton("✨ Imagen + efecto", Modifier.fillMaxWidth(), color = Pop.Yellow) {
-            addMenu = false; pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            addMenu = false; withEffect = true; pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         }
     }
 
@@ -240,7 +250,7 @@ fun PackScreen(nav: Nav, packId: String) {
     selected?.let { file ->
         val st = pack.stickers.firstOrNull { it.file == file } ?: return@let
         StickerSheet(
-            pack = pack, file = File(dir, file), emojis = st.emojis,
+            animated = st.animated, file = File(dir, file), emojis = st.emojis,
             onDismiss = { selected = null },
             onEmojis = { store.setEmojis(pack.id, file, it) },
             onTray = {
@@ -267,7 +277,7 @@ fun PackScreen(nav: Nav, packId: String) {
 
 @Composable
 private fun StickerSheet(
-    pack: Pack,
+    animated: Boolean,
     file: File,
     emojis: List<String>,
     onDismiss: () -> Unit,
@@ -285,7 +295,7 @@ private fun StickerSheet(
                 .border(2.5.dp, Pop.Ink, RoundedCornerShape(14.dp)).padding(10.dp),
             contentAlignment = Alignment.Center,
         ) {
-            if (pack.animated) AnimatedFile(file, Modifier.fillMaxSize())
+            if (animated) AnimatedFile(file, Modifier.fillMaxSize())
             else FileThumb(file, Modifier.fillMaxSize(), size = 512)
         }
         VSpace(6.dp)

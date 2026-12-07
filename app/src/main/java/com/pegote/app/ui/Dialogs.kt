@@ -62,31 +62,22 @@ fun ComicField(value: String, onChange: (String) -> Unit, hint: String, modifier
 }
 
 @Composable
-fun NewPackDialog(defaultAnimated: Boolean = false, onDismiss: () -> Unit, onCreate: (String, String, Boolean) -> Unit) {
+fun NewPackDialog(onDismiss: () -> Unit, onCreate: (String, String) -> Unit) {
     var name by remember { mutableStateOf("") }
     var author by remember { mutableStateOf("") }
-    var animated by remember { mutableStateOf(defaultAnimated) }
     ComicDialog("¡Nuevo pack!", onDismiss) {
         ComicField(name, { name = it.take(60) }, "Nombre del pack")
         VSpace(10.dp)
         ComicField(author, { author = it.take(60) }, "Autor (tu nombre)")
-        VSpace(14.dp)
-        SectionLabel("Tipo")
-        VSpace(6.dp)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            ComicChip("🖼️ Estático", !animated, Pop.Yellow) { animated = false }
-            ComicChip("🎞️ Animado", animated, Pop.Pink) { animated = true }
-        }
-        VSpace(6.dp)
+        VSpace(8.dp)
         Text(
-            if (animated) "Desde vídeos, GIF o imágenes con efecto. WhatsApp no mezcla animados y fijos en un pack."
-            else "Desde fotos e imágenes: recorta, borra el fondo y añade texto.",
+            "Mezcla lo que quieras: fotos, vídeos, GIF e imágenes con efecto en el mismo pack.",
             fontSize = 13.sp, color = Pop.Muted,
         )
         VSpace(16.dp)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
             ComicButton("Cancelar", color = Pop.White, small = true, onClick = onDismiss)
-            ComicButton("Crear", color = Pop.Red, textColor = Pop.White, small = true) { onCreate(name, author, animated) }
+            ComicButton("Crear", color = Pop.Red, textColor = Pop.White, small = true) { onCreate(name, author) }
         }
     }
 }
