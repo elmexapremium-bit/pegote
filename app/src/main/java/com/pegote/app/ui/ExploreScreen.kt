@@ -207,7 +207,8 @@ private fun Loading(error: String?) {
 private fun SignalList(nav: Nav, query: String) {
     val ctx = LocalContext.current
     var error by remember { mutableStateOf<String?>(null) }
-    val packs by produceState<List<SignalPack>?>(null) {
+    val packs by produceState(SignalStickers.cached(ctx)) {
+        if (value != null) return@produceState
         value = try { SignalStickers.list(ctx) } catch (e: Exception) { error = "No hay conexión con la galería. Prueba más tarde."; null }
     }
     val all = packs ?: return Loading(error)
@@ -266,7 +267,8 @@ private fun SelTile(selected: Boolean, onClick: () -> Unit, content: @Composable
 private fun NotoGrid(query: String, sel: SnapshotStateMap<String, ExploreItem>) {
     val ctx = LocalContext.current
     var error by remember { mutableStateOf<String?>(null) }
-    val list by produceState<List<NotoEmoji>?>(null) {
+    val list by produceState(Noto.cached) {
+        if (value != null) return@produceState
         value = try { Noto.list(ctx) } catch (e: Exception) { error = "No he podido cargar la lista. ¿Hay conexión?"; null }
     }
     val all = list ?: return Loading(error)

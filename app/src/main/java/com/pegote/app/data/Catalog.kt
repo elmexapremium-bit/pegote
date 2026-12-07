@@ -91,7 +91,11 @@ object Noto {
     fun webp(code: String) = "https://fonts.gstatic.com/s/e/notoemoji/latest/$code/512.webp"
     fun gif(code: String) = "https://fonts.gstatic.com/s/e/notoemoji/latest/$code/512.gif"
 
-    suspend fun list(ctx: Context): List<NotoEmoji> {
+    @Volatile var cached: List<NotoEmoji>? = null
+
+    suspend fun list(ctx: Context): List<NotoEmoji> = cached ?: load(ctx).also { cached = it }
+
+    private suspend fun load(ctx: Context): List<NotoEmoji> {
         val json = JSONObject(String(Net.get(ctx, "https://googlefonts.github.io/noto-emoji-animation/data/api.json", 7 * 86_400_000L)))
         val names = Emojis.byCode(ctx)
         val icons = json.getJSONArray("icons")
@@ -152,7 +156,13 @@ object SignalStickers {
     fun showAdult(ctx: Context) = prefs(ctx).getBoolean("adultos", false)
     fun setShowAdult(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("adultos", on).apply()
 
-    suspend fun list(ctx: Context): List<SignalPack> {
+    @Volatile private var cache: Pair<Boolean, List<SignalPack>>? = null
+    fun cached(ctx: Context): List<SignalPack>? = cache?.takeIf { it.first == showAdult(ctx) }?.second
+
+    suspend fun list(ctx: Context): List<SignalPack> =
+        cached(ctx) ?: load(ctx).also { cache = showAdult(ctx) to it }
+
+    private suspend fun load(ctx: Context): List<SignalPack> {
         val arr = JSONArray(String(Net.get(ctx, "https://api.signalstickers.org/v2/packs", 86_400_000L)))
         val out = ArrayList<SignalPack>(arr.length())
         for (i in 0 until arr.length()) {

@@ -103,17 +103,16 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun App(nav: Nav) {
     BackHandler(enabled = nav.stack.size > 1) { nav.back() }
+    // Cada pantalla de la pila guarda su estado (pestaña, búsqueda, scroll) al volver a ella.
+    val holder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    val keys = nav.stack.mapIndexed { i, s -> "$i:$s" }
+    val known = androidx.compose.runtime.remember { mutableSetOf<String>() }
+    androidx.compose.runtime.LaunchedEffect(keys) {
+        (known - keys.toSet()).forEach { holder.removeState(it) }
+        known.clear(); known.addAll(keys)
+    }
     Box(Modifier.fillMaxSize()) {
-        when (val s = nav.current) {
-            Screen.Home -> HomeScreen(nav)
-            is Screen.PackDetail -> PackScreen(nav, s.packId)
-            is Screen.StaticEditor -> StaticEditorScreen(nav, s.packId, s.uri, s.animate, s.replace)
-            is Screen.AnimEditor -> AnimEditorScreen(nav, s.packId, s.uri, s.gif)
-            is Screen.SoundMaker -> SoundMakerScreen(nav, s.source)
-            is Screen.Clip -> ClipScreen(nav, s.clipId)
-            Screen.Settings -> SettingsScreen(nav)
-            is Screen.SignalPack -> com.pegote.app.ui.SignalPackScreen(nav, s.id, s.key, s.title, s.author)
-        }
+        holder.SaveableStateProvider(keys.last()) { Screens(nav) }
         val msg = nav.toast.value
         LaunchedEffect(msg) {
             if (msg != null) { delay(2600); nav.toast.value = null }
@@ -128,5 +127,19 @@ fun App(nav: Nav) {
                 Text(msg ?: "", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Pop.Ink)
             }
         }
+    }
+}
+
+@Composable
+private fun Screens(nav: Nav) {
+    when (val s = nav.current) {
+        Screen.Home -> HomeScreen(nav)
+        is Screen.PackDetail -> PackScreen(nav, s.packId)
+        is Screen.StaticEditor -> StaticEditorScreen(nav, s.packId, s.uri, s.animate, s.replace)
+        is Screen.AnimEditor -> AnimEditorScreen(nav, s.packId, s.uri, s.gif)
+        is Screen.SoundMaker -> SoundMakerScreen(nav, s.source)
+        is Screen.Clip -> ClipScreen(nav, s.clipId)
+        Screen.Settings -> SettingsScreen(nav)
+        is Screen.SignalPack -> com.pegote.app.ui.SignalPackScreen(nav, s.id, s.key, s.title, s.author)
     }
 }
