@@ -20,9 +20,13 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -334,7 +338,9 @@ fun StaticEditorScreen(nav: Nav, packId: String, uri: Uri, animate: Boolean) {
     var brush by remember { mutableFloatStateOf(26f) }
     var tolerance by remember { mutableFloatStateOf(28f) }
     var lassoPts by remember { mutableStateOf<List<Offset>>(emptyList()) }
-    var cursor by remember { mutableStateOf<Offset?>(null) }
+    var cursor by remember { mutableStateOf<Offset?>(null) } // en coordenadas del sticker
+    var vZoom by remember { mutableFloatStateOf(1f) }
+    var vPan by remember { mutableStateOf(Offset.Zero) }
     var editText by remember { mutableStateOf<TextItem?>(null) }
     var newTextAt by remember { mutableStateOf<Offset?>(null) }
     var step by remember { mutableIntStateOf(0) } // 0 = editar, 1 = efecto (animado)
@@ -364,105 +370,182 @@ fun StaticEditorScreen(nav: Nav, packId: String, uri: Uri, animate: Boolean) {
                         .comic(Pop.White, corner = 16.dp, shadow = 6.dp).checker(14.dp),
                 ) {
                     Canvas(
-                        Modifier.fillMaxSize()
+                        Modifier.fillMaxSize().clipToBounds()
                             .pointerInput(tool) {
                                 val k = { size.width / 512f }
-                                when (tool) {
-                                    Tool.AI -> detectTapGestures { o ->
-                                        val q = d.toImage(o.x / k(), o.y / k())
-                                        scope.launch {
-                                            busy = true
-                                            val ok = withContext(Dispatchers.Default) {
-                                                try {
-                                                    val m = Ai.objectMask(d.source, q[0], q[1]).toAlpha(d.source.width, d.source.height)
-                                                    d.pushUndo(); d.applyMask(m, union = d.aiKept); m.recycle(); true
-                                                } catch (e: Throwable) { false }
-                                            }
-                                            busy = false; tick++
-                                            if (!ok) nav.say("La IA no ha podido con esta imagen")
-                                        }
-                                    }
-                                    Tool.MOVE, Tool.BORDER -> detectTransformGestures { _, pan, zoom, rot ->
-                                        d.offX += pan.x / k(); d.offY += pan.y / k()
+                                // Pantalla → coordenadas del sticker (teniendo en cuenta el zoom de la vista).
+                                fun st(p: Offset) = Offset((p.x - vPan.x) / vZoom / k(), (p.y - vPan.y) / vZoom / k())
+                                if (tool == Tool.MOVE || tool == Tool.BORDER) {
+                                    detectTransformGestures { _, pan, zoom, rot ->
+                                        d.offX += pan.x / k() / vZoom; d.offY += pan.y / k() / vZoom
                                         d.scale = (d.scale * zoom).coerceIn(0.05f, 20f)
                                         d.rotation += rot
                                         tick++
                                     }
-                                    Tool.ERASE, Tool.RESTORE -> {
-                                        var last: FloatArray? = null
-                                        detectDragGestures(
-                                            onDragStart = { o ->
-                                                d.pushUndo()
-                                                val q = d.toImage(o.x / k(), o.y / k())
-                                                d.brush(q, q, brush, tool == Tool.RESTORE)
-                                                last = q; cursor = o; tick++
-                                            },
-                                            onDragEnd = { last = null; cursor = null; tick++ },
-                                            onDragCancel = { last = null; cursor = null },
-                                        ) { change, _ ->
-                                            val q = d.toImage(change.position.x / k(), change.position.y / k())
-                                            d.brush(last ?: q, q, brush, tool == Tool.RESTORE)
-                                            last = q; cursor = change.position; tick++
-                                        }
-                                    }
-                                    Tool.LASSO -> detectDragGestures(
-                                        onDragStart = { o -> lassoPts = listOf(Offset(o.x / k(), o.y / k())) },
-                                        onDragEnd = {
-                                            d.pushUndo(); d.lasso(lassoPts); lassoPts = emptyList(); tick++
-                                        },
-                                        onDragCancel = { lassoPts = emptyList() },
-                                    ) { change, _ -> lassoPts = lassoPts + Offset(change.position.x / k(), change.position.y / k()) }
-                                    Tool.WAND -> detectTapGestures { o ->
-                                        val q = d.toImage(o.x / k(), o.y / k())
-                                        scope.launch {
-                                            busy = true
-                                            withContext(Dispatchers.Default) { d.pushUndo(); d.wand(q[0].toInt(), q[1].toInt(), tolerance.toInt()) }
-                                            busy = false; tick++
-                                        }
-                                    }
-                                    Tool.TEXT -> {
-                                        var dragging: TextItem? = null
-                                        detectDragGestures(
-                                            onDragStart = { o ->
-                                                val x = o.x / k(); val y = o.y / k()
-                                                dragging = d.texts.minByOrNull { hypot(it.x - x, it.y - y) }
-                                                    ?.takeIf { hypot(it.x - x, it.y - y) < 120 }
-                                            },
-                                            onDragEnd = { dragging = null },
-                                        ) { change, amount ->
-                                            dragging?.let { it.x += amount.x / k(); it.y += amount.y / k(); tick++ }
-                                            change.consume()
-                                        }
-                                    }
+                                    return@pointerInput
                                 }
-                            }
-                            .pointerInput(tool, "tap") {
-                                if (tool == Tool.TEXT) detectTapGestures { o ->
-                                    val k = size.width / 512f
-                                    val x = o.x / k; val y = o.y / k
-                                    val hit = d.texts.minByOrNull { hypot(it.x - x, it.y - y) }?.takeIf { hypot(it.x - x, it.y - y) < 120 }
-                                    if (hit != null) editText = hit else newTextAt = Offset(x, y)
+                                // Un dedo dibuja/toca; dos dedos hacen zoom y mueven la vista.
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    val t0 = System.currentTimeMillis()
+                                    var multi = false
+                                    var moved = 0f
+                                    var lastS = st(down.position)
+                                    var lastImg = d.toImage(lastS.x, lastS.y)
+                                    var dragging: TextItem? = null
+                                    when (tool) {
+                                        Tool.ERASE, Tool.RESTORE -> {
+                                            d.pushUndo(); d.brush(lastImg, lastImg, brush / vZoom, tool == Tool.RESTORE)
+                                            cursor = lastS; tick++
+                                        }
+                                        Tool.LASSO -> { lassoPts = listOf(lastS); cursor = lastS }
+                                        Tool.TEXT -> dragging = d.texts.minByOrNull { hypot(it.x - lastS.x, it.y - lastS.y) }
+                                            ?.takeIf { hypot(it.x - lastS.x, it.y - lastS.y) < 120 / vZoom }
+                                        else -> Unit
+                                    }
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        val pressed = ev.changes.filter { it.pressed }
+                                        if (pressed.isEmpty()) break
+                                        if (pressed.size >= 2) {
+                                            if (!multi) {
+                                                multi = true
+                                                // El trazo empezado con el primer dedo se anula.
+                                                if (tool == Tool.ERASE || tool == Tool.RESTORE) d.undo()
+                                                lassoPts = emptyList(); cursor = null; tick++
+                                            }
+                                            val z = ev.calculateZoom()
+                                            val pan = ev.calculatePan()
+                                            val c = ev.calculateCentroid()
+                                            val nz = (vZoom * z).coerceIn(1f, 10f)
+                                            var np = c - (c - vPan) * (nz / vZoom) + pan
+                                            val w = size.width.toFloat()
+                                            np = Offset(np.x.coerceIn(w * (1 - nz), 0f), np.y.coerceIn(w * (1 - nz), 0f))
+                                            vZoom = nz; vPan = np
+                                            ev.changes.forEach { it.consume() }
+                                        } else if (!multi) {
+                                            val ch = pressed[0]
+                                            val s = st(ch.position)
+                                            moved += (ch.position - ch.previousPosition).getDistance()
+                                            when (tool) {
+                                                Tool.ERASE, Tool.RESTORE -> {
+                                                    val q = d.toImage(s.x, s.y)
+                                                    d.brush(lastImg, q, brush / vZoom, tool == Tool.RESTORE)
+                                                    lastImg = q; cursor = s; tick++
+                                                }
+                                                Tool.LASSO -> { lassoPts = lassoPts + s; cursor = s }
+                                                Tool.TEXT -> dragging?.let { it.x += s.x - lastS.x; it.y += s.y - lastS.y; tick++ }
+                                                else -> Unit
+                                            }
+                                            lastS = s
+                                            ch.consume()
+                                        }
+                                    }
+                                    cursor = null
+                                    if (multi) { tick++; return@awaitEachGesture }
+                                    val tap = moved < 12f && System.currentTimeMillis() - t0 < 500
+                                    when (tool) {
+                                        Tool.LASSO -> {
+                                            if (lassoPts.size > 5) { d.pushUndo(); d.lasso(lassoPts) }
+                                            lassoPts = emptyList()
+                                        }
+                                        Tool.AI -> if (tap) {
+                                            val q = d.toImage(lastS.x, lastS.y)
+                                            scope.launch {
+                                                busy = true
+                                                val ok = withContext(Dispatchers.Default) {
+                                                    try {
+                                                        val m = Ai.objectMask(d.source, q[0], q[1]).toAlpha(d.source.width, d.source.height)
+                                                        d.pushUndo(); d.applyMask(m, union = d.aiKept); m.recycle(); true
+                                                    } catch (e: Throwable) { false }
+                                                }
+                                                busy = false; tick++
+                                                if (!ok) nav.say("La IA no ha podido con esta imagen")
+                                            }
+                                        }
+                                        Tool.WAND -> if (tap) {
+                                            val q = d.toImage(lastS.x, lastS.y)
+                                            scope.launch {
+                                                busy = true
+                                                withContext(Dispatchers.Default) { d.pushUndo(); d.wand(q[0].toInt(), q[1].toInt(), tolerance.toInt()) }
+                                                busy = false; tick++
+                                            }
+                                        }
+                                        Tool.TEXT -> if (tap) {
+                                            val hit = d.texts.minByOrNull { hypot(it.x - lastS.x, it.y - lastS.y) }
+                                                ?.takeIf { hypot(it.x - lastS.x, it.y - lastS.y) < 120 / vZoom }
+                                            if (hit != null) editText = hit else newTextAt = lastS
+                                        }
+                                        else -> Unit
+                                    }
+                                    tick++
                                 }
                             },
                     ) {
                         val redraw = tick; if (redraw < 0) return@Canvas
                         val k = size.width / 512f
+                        val lineW = 2.dp.toPx()
+                        // Escena en coordenadas del sticker, con la escala total indicada.
+                        fun scene(nc: android.graphics.Canvas, total: Float) {
+                            d.draw(nc, font)
+                            if (lassoPts.size > 1) {
+                                val path = APath().apply {
+                                    moveTo(lassoPts[0].x, lassoPts[0].y)
+                                    lassoPts.drop(1).forEach { lineTo(it.x, it.y) }
+                                }
+                                val pp = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND }
+                                pp.color = AColor.BLACK; pp.strokeWidth = 2 * lineW / total; nc.drawPath(path, pp)
+                                pp.color = Pop.Yellow.toArgb(); pp.strokeWidth = lineW / total; nc.drawPath(path, pp)
+                            }
+                            cursor?.let { cpos ->
+                                if (tool == Tool.ERASE || tool == Tool.RESTORE) {
+                                    val pp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                        style = Paint.Style.STROKE; color = Pop.Red.toArgb(); strokeWidth = lineW / total
+                                    }
+                                    nc.drawCircle(cpos.x, cpos.y, brush / vZoom, pp)
+                                }
+                            }
+                        }
                         drawIntoCanvas { c ->
                             val nc = c.nativeCanvas
-                            nc.save(); nc.scale(k, k)
-                            d.draw(nc, font)
+                            nc.save(); nc.translate(vPan.x, vPan.y); nc.scale(vZoom * k, vZoom * k)
+                            scene(nc, vZoom * k)
                             nc.restore()
-                        }
-                        if (lassoPts.size > 1) {
-                            val path = androidx.compose.ui.graphics.Path().apply {
-                                moveTo(lassoPts[0].x * k, lassoPts[0].y * k)
-                                lassoPts.drop(1).forEach { lineTo(it.x * k, it.y * k) }
+                            // Lupa: amplía la zona bajo el dedo para recortar con precisión.
+                            cursor?.let { cpos ->
+                                val r = size.width * 0.17f
+                                val fingerX = vPan.x + cpos.x * vZoom * k
+                                val cx = if (fingerX < size.width / 2) size.width - r - 12f else r + 12f
+                                val cy = r + 12f
+                                val mag = vZoom * k * 2.2f
+                                val clip = APath().apply { addCircle(cx, cy, r, APath.Direction.CW) }
+                                nc.save(); nc.clipPath(clip)
+                                nc.drawColor(AColor.WHITE)
+                                nc.translate(cx, cy); nc.scale(mag, mag); nc.translate(-cpos.x, -cpos.y)
+                                scene(nc, mag)
+                                nc.restore()
+                                val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3 * lineW / 2; color = AColor.BLACK }
+                                nc.drawCircle(cx, cy, r, ring)
+                                ring.strokeWidth = lineW / 2
+                                nc.drawLine(cx - 8, cy, cx + 8, cy, ring); nc.drawLine(cx, cy - 8, cx, cy + 8, ring)
                             }
-                            drawPath(path, Pop.Ink, style = Stroke(4.dp.toPx()))
-                            drawPath(path, Pop.Yellow, style = Stroke(2.dp.toPx()))
                         }
-                        cursor?.let { drawCircle(Pop.Red, brush * k, it, style = Stroke(2.dp.toPx())) }
                     }
+                    // Controles de zoom de la vista
+                    Column(
+                        Modifier.align(Alignment.BottomEnd).padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        ZoomBtn("+") { val nz = (vZoom * 1.5f).coerceAtMost(10f); vPan = vPan * (nz / vZoom); vZoom = nz }
+                        ZoomBtn("−") {
+                            val nz = (vZoom / 1.5f).coerceAtLeast(1f); vPan = if (nz == 1f) Offset.Zero else vPan * (nz / vZoom); vZoom = nz
+                        }
+                        if (vZoom > 1f) ZoomBtn("1:1") { vZoom = 1f; vPan = Offset.Zero }
+                    }
+                    if (vZoom > 1f) Box(
+                        Modifier.align(Alignment.TopStart).padding(8.dp).comic(Pop.Yellow, corner = 6.dp, shadow = 2.dp, border = 2.dp)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    ) { Text("×${"%.1f".format(vZoom)}", fontWeight = FontWeight.Black, fontSize = 12.sp) }
                     if (busy) CircularProgressIndicator(Modifier.align(Alignment.Center), color = Pop.Red)
                 }
                 VSpace(14.dp)
@@ -495,12 +578,12 @@ fun StaticEditorScreen(nav: Nav, packId: String, uri: Uri, animate: Boolean) {
                                 ComicButton("Encajar", small = true, color = Pop.White) { d.fitVisible(); tick++ }
                             }
                         }
-                        Tool.MOVE -> Hint("Arrastra para mover, pellizca para hacer zoom y gira con dos dedos.")
+                        Tool.MOVE -> Hint("Arrastra para mover, pellizca para agrandar la imagen y gira con dos dedos.")
                         Tool.ERASE, Tool.RESTORE -> {
-                            Hint(if (tool == Tool.ERASE) "Pasa el dedo para borrar." else "Pasa el dedo para recuperar lo borrado.")
+                            Hint((if (tool == Tool.ERASE) "Pasa el dedo para borrar." else "Pasa el dedo para recuperar lo borrado.") + " Con dos dedos haces zoom; la lupa te enseña lo que hay bajo el dedo.")
                             LabeledSlider("Pincel", brush, 6f..90f) { brush = it }
                         }
-                        Tool.LASSO -> Hint("Dibuja con el dedo el contorno de lo que quieres conservar.")
+                        Tool.LASSO -> Hint("Dibuja con el dedo el contorno de lo que quieres conservar. Pellizca con dos dedos para acercarte.")
                         Tool.WAND -> {
                             Hint("Toca un color para borrar esa zona. O quita el fondo liso de golpe:")
                             LabeledSlider("Tolerancia", tolerance, 5f..120f) { tolerance = it }
@@ -600,6 +683,14 @@ fun StaticEditorScreen(nav: Nav, packId: String, uri: Uri, animate: Boolean) {
             nav.back()
         }
     }
+}
+
+@Composable
+private fun ZoomBtn(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(36.dp).comic(Pop.White, corner = 18.dp, shadow = 2.dp, border = 2.dp).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, fontWeight = FontWeight.Black, fontSize = if (label.length > 1) 11.sp else 18.sp) }
 }
 
 @Composable
