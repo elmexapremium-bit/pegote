@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,6 +57,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.pegote.app.Nav
 import com.pegote.app.Screen
 import com.pegote.app.data.Pack
+import com.pegote.app.data.PackZip
 import com.pegote.app.data.Store
 import com.pegote.app.media.Encode
 import com.pegote.app.wa.WhatsApp
@@ -92,6 +94,17 @@ fun PackScreen(nav: Nav, packId: String) {
             else nav.go(Screen.StaticEditor(pack.id, uri, animate = withEffect))
         }
     }
+    var camUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val u = camUri
+        if (ok && u != null) nav.go(Screen.StaticEditor(pack.id, u, animate = withEffect))
+    }
+    fun launchCamera() {
+        val f = File(File(ctx.cacheDir, "share").apply { mkdirs() }, "camara_${System.currentTimeMillis()}.jpg")
+        val u = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
+        camUri = u
+        try { takePhoto.launch(u) } catch (e: ActivityNotFoundException) { nav.say("No hay app de cámara") }
+    }
     val pickVideo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) nav.go(Screen.AnimEditor(pack.id, uri, gif = false))
     }
@@ -118,6 +131,13 @@ fun PackScreen(nav: Nav, packId: String) {
         Halftone(base = when { pack.mixed -> Pop.Yellow; pack.animated -> Pop.Pink; else -> Pop.Sky }, dot = Pop.Ink.copy(alpha = 0.10f))
         Column(Modifier.fillMaxSize()) {
             ComicTopBar(pack.name, onBack = { nav.back() }) {
+                RoundIconButton(Icons.Rounded.Share, desc = "Compartir pack") {
+                    if (pack.stickers.isEmpty()) nav.say("El pack está vacío")
+                    else scope.launch {
+                        val f = withContext(Dispatchers.IO) { PackZip.export(ctx, pack) }
+                        shareFile(ctx, f, "application/zip")
+                    }
+                }
                 RoundIconButton(Icons.Rounded.Edit, desc = "Editar") { editInfo = true }
                 RoundIconButton(Icons.Rounded.Delete, Pop.Red, desc = "Borrar pack") { confirmDelete = true }
             }
@@ -207,6 +227,13 @@ fun PackScreen(nav: Nav, packId: String) {
             pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         }
         VSpace(10.dp)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            ComicButton("📸 Cámara", Modifier.weight(1f), color = Pop.White) { addMenu = false; withEffect = false; launchCamera() }
+            ComicButton("🔤 Solo texto", Modifier.weight(1f), color = Pop.White) {
+                addMenu = false; nav.go(Screen.StaticEditor(pack.id, null, animate = false))
+            }
+        }
+        VSpace(10.dp)
         ComicButton("🎬 Desde un vídeo", Modifier.fillMaxWidth(), color = Pop.Pink) {
             addMenu = false; pickVideo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
         }
@@ -262,6 +289,21 @@ fun PackScreen(nav: Nav, packId: String) {
             },
             onSound = { selected = null; nav.go(Screen.SoundMaker(SoundSource.FromSticker(pack.id, file))) },
             onShare = { shareFile(ctx, File(dir, file), "image/webp") },
+            onSharePng = {
+                scope.launch {
+                    val png = withContext(Dispatchers.IO) {
+                        val b = BitmapFactory.decodeFile(File(dir, file).path) ?: return@withContext null
+                        File(File(ctx.cacheDir, "share").apply { mkdirs() }, file.removeSuffix(".webp") + ".png").also { o ->
+                            o.outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                        }
+                    }
+                    if (png != null) shareFile(ctx, png, "image/png")
+                }
+            },
+            onEdit = {
+                selected = null
+                nav.go(Screen.StaticEditor(pack.id, android.net.Uri.fromFile(File(dir, file)), animate = false, replace = file))
+            },
             onMove = { d ->
                 val i = pack.stickers.indexOfFirst { it.file == file }
                 store.moveSticker(pack.id, i, (i + d).coerceIn(0, pack.stickers.lastIndex))
@@ -285,6 +327,8 @@ private fun StickerSheet(
     onTray: () -> Unit,
     onSound: () -> Unit,
     onShare: () -> Unit,
+    onSharePng: () -> Unit,
+    onEdit: () -> Unit,
     onMove: (Int) -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -313,7 +357,12 @@ private fun StickerSheet(
         }
         VSpace(10.dp)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ComicButton("Compartir", color = Pop.White, small = true, onClick = onShare)
+            if (!animated) ComicButton("✏️ Editar", color = Pop.Yellow, small = true, onClick = onEdit)
+            if (!animated) ComicButton("PNG", color = Pop.White, small = true, onClick = onSharePng)
+        }
+        VSpace(10.dp)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ComicButton("Enviar", color = Pop.White, small = true, onClick = onShare)
             ComicButton("Borrar", color = Pop.Red, textColor = Pop.White, small = true, onClick = onDelete)
         }
     }

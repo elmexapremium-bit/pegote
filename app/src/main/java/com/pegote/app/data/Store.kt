@@ -122,6 +122,18 @@ class Store private constructor(private val ctx: Context) {
         return true
     }
 
+    /** Sustituye un sticker ya existente (al volver a editarlo). */
+    fun replaceSticker(packId: String, file: String, webp: ByteArray) {
+        val name = "s" + System.currentTimeMillis().toString(36) + ".webp"
+        stickerFile(packId, name).writeBytes(webp)
+        stickerFile(packId, file).delete()
+        stickerFile(packId, animName(file)).delete()
+        val anim = com.pegote.app.media.WebpAnim.isAnimated(webp)
+        updatePack(packId) {
+            it.copy(stickers = it.stickers.map { s -> if (s.file == file) s.copy(file = name, animated = anim) else s })
+        }
+    }
+
     fun setTray(packId: String, trayPng: ByteArray) {
         val p = pack(packId) ?: return
         val name = "tray_" + System.currentTimeMillis().toString(36) + ".png"

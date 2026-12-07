@@ -46,7 +46,7 @@ import kotlinx.coroutines.withContext
 sealed interface Screen {
     data object Home : Screen
     data class PackDetail(val packId: String) : Screen
-    data class StaticEditor(val packId: String, val uri: Uri, val animate: Boolean) : Screen
+    data class StaticEditor(val packId: String, val uri: Uri?, val animate: Boolean, val replace: String? = null) : Screen
     data class AnimEditor(val packId: String, val uri: Uri, val gif: Boolean) : Screen
     data class SoundMaker(val source: SoundSource) : Screen
     data class Clip(val clipId: String) : Screen
@@ -106,7 +106,7 @@ fun App(nav: Nav) {
         when (val s = nav.current) {
             Screen.Home -> HomeScreen(nav)
             is Screen.PackDetail -> PackScreen(nav, s.packId)
-            is Screen.StaticEditor -> StaticEditorScreen(nav, s.packId, s.uri, s.animate)
+            is Screen.StaticEditor -> StaticEditorScreen(nav, s.packId, s.uri, s.animate, s.replace)
             is Screen.AnimEditor -> AnimEditorScreen(nav, s.packId, s.uri, s.gif)
             is Screen.SoundMaker -> SoundMakerScreen(nav, s.source)
             is Screen.Clip -> ClipScreen(nav, s.clipId)

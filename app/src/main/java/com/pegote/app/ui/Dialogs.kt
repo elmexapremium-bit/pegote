@@ -62,7 +62,7 @@ fun ComicField(value: String, onChange: (String) -> Unit, hint: String, modifier
 }
 
 @Composable
-fun NewPackDialog(onDismiss: () -> Unit, onCreate: (String, String) -> Unit) {
+fun NewPackDialog(onDismiss: () -> Unit, onImport: (() -> Unit)? = null, onCreate: (String, String) -> Unit) {
     var name by remember { mutableStateOf("") }
     var author by remember { mutableStateOf("") }
     ComicDialog("¡Nuevo pack!", onDismiss) {
@@ -78,6 +78,14 @@ fun NewPackDialog(onDismiss: () -> Unit, onCreate: (String, String) -> Unit) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
             ComicButton("Cancelar", color = Pop.White, small = true, onClick = onDismiss)
             ComicButton("Crear", color = Pop.Red, textColor = Pop.White, small = true) { onCreate(name, author) }
+        }
+        if (onImport != null) {
+            VSpace(14.dp)
+            Text(
+                "¿Te han pasado un pack? Impórtalo (.wastickers o .zip)",
+                fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Pop.Blue,
+                modifier = Modifier.clickable(onClick = onImport).padding(vertical = 4.dp),
+            )
         }
     }
 }

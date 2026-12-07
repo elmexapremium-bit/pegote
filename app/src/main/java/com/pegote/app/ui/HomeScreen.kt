@@ -60,6 +60,7 @@ import com.pegote.app.data.Pack
 import com.pegote.app.data.Store
 import com.pegote.app.wa.WhatsApp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -132,7 +133,15 @@ fun HomeScreen(nav: Nav) {
         ) { Icon(Icons.Rounded.Add, "Nuevo", tint = Pop.White, modifier = Modifier.size(38.dp)) }
     }
 
-    if (newPack) NewPackDialog(onDismiss = { newPack = false }) { n, a ->
+    val importPack = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val p = withContext(Dispatchers.IO) {
+                try { ctx.contentResolver.openInputStream(uri)!!.use { com.pegote.app.data.PackZip.import(ctx, it) } } catch (e: Exception) { null }
+            }
+            if (p == null) nav.say("No he podido importar ese archivo") else { nav.say("Importados ${p.stickers.size} stickers"); nav.go(Screen.PackDetail(p.id)) }
+        }
+    }
+    if (newPack) NewPackDialog(onDismiss = { newPack = false }, onImport = { newPack = false; importPack.launch(arrayOf("*/*")) }) { n, a ->
         newPack = false
         val p = store.createPack(n, a)
         nav.go(Screen.PackDetail(p.id))

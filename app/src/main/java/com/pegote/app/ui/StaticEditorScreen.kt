@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -92,10 +93,10 @@ enum class Tool(val label: String) {
     WAND("🪄 Varita"), TEXT("🔤 Texto"), BORDER("⬜ Borde"),
 }
 
-class TextItem(var text: String, var x: Float, var y: Float, var size: Float, var color: Int, var comic: Boolean)
+class TextItem(var text: String, var x: Float, var y: Float, var size: Float, var color: Int, var font: Int, var rot: Float = 0f)
 
 /** Estado del editor: imagen, borrados, posición y textos, en coordenadas del sticker (512). */
-class StickerDoc(val source: Bitmap) {
+class StickerDoc(val source: Bitmap, private val fontOf: (Int) -> Typeface) {
     var work: Bitmap = source.copy(Bitmap.Config.ARGB_8888, true)
     var scale = 1f
     var rotation = 0f
@@ -155,13 +156,33 @@ class StickerDoc(val source: Bitmap) {
         val p = floatArrayOf(x, y); inv.mapPoints(p); return p
     }
 
+    private val redo = ArrayDeque<Bitmap>()
+
     fun pushUndo() {
+        while (redo.isNotEmpty()) redo.pop().recycle()
         undo.push(work.copy(Bitmap.Config.ARGB_8888, true))
         while (undo.size > 10) undo.removeLast().recycle()
     }
 
     fun canUndo() = undo.isNotEmpty()
-    fun undo() { if (undo.isNotEmpty()) { work.recycle(); work = undo.pop() } }
+    fun undo() { if (undo.isNotEmpty()) { redo.push(work); work = undo.pop() } }
+    fun canRedo() = redo.isNotEmpty()
+    fun redo() { if (redo.isNotEmpty()) { undo.push(work); work = redo.pop() } }
+
+    /** Deja la imagen original entera (como "Seleccionar todo"). */
+    fun resetCut() { pushUndo(); work.recycle(); work = source.copy(Bitmap.Config.ARGB_8888, true); aiKept = false }
+
+    /** Recorta con una forma dada en coordenadas del sticker (cuadrado, círculo…). */
+    fun clipSticker(path: APath) {
+        val inv = Matrix(); matrix().invert(inv)
+        val p = APath(path); p.transform(inv)
+        pushUndo()
+        val out = Bitmap.createBitmap(work.width, work.height, Bitmap.Config.ARGB_8888)
+        val c = ACanvas(out); c.clipPath(p); c.drawBitmap(work, 0f, 0f, null)
+        work.recycle(); work = out
+    }
+
+    fun centre() { rotation = 0f; offX = 0f; offY = 0f; scale = min(480f / source.width, 480f / source.height) }
 
     fun brush(from: FloatArray, to: FloatArray, radiusSticker: Float, restore: Boolean) {
         val c = ACanvas(work)
@@ -258,7 +279,7 @@ class StickerDoc(val source: Bitmap) {
 
     fun drawText(c: ACanvas, t: TextItem, comicFont: Typeface?) {
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = if (t.comic) comicFont ?: Typeface.DEFAULT_BOLD else Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = fontOf(t.font)
             textSize = t.size
             textAlign = Paint.Align.CENTER
         }
@@ -268,11 +289,13 @@ class StickerDoc(val source: Bitmap) {
         }
         p.color = t.color
         val lines = t.text.split("\n")
+        c.save(); c.rotate(t.rot, t.x, t.y)
         lines.forEachIndexed { i, line ->
             val y = t.y + (i - (lines.size - 1) / 2f) * t.size * 1.05f + t.size / 3
-            c.drawText(line, t.x, y, stroke)
+            if (t.font != Fonts.EMOJI) c.drawText(line, t.x, y, stroke)
             c.drawText(line, t.x, y, p)
         }
+        c.restore()
     }
 
     fun draw(c: ACanvas, comicFont: Typeface?) {
@@ -319,20 +342,13 @@ fun loadBitmap(ctx: Context, uri: Uri, maxSide: Int = 1280): Bitmap {
 }
 
 @Composable
-fun StaticEditorScreen(nav: Nav, packId: String, uri: Uri, animate: Boolean) {
+fun StaticEditorScreen(nav: Nav, packId: String, uri: Uri?, animate: Boolean, replace: String? = null) {
     val ctx = LocalContext.current
     val store = remember { Store.get(ctx) }
     val scope = rememberCoroutineScope()
     val font = remember { androidx.core.content.res.ResourcesCompat.getFont(ctx, R.font.bangers) }
     var doc by remember { mutableStateOf<StickerDoc?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(uri) {
-        try {
-            doc = withContext(Dispatchers.IO) { StickerDoc(loadBitmap(ctx, uri)) }
-        } catch (e: Exception) {
-            error = "No pude abrir esa imagen."
-        }
-    }
     var tick by remember { mutableIntStateOf(0) }
     var tool by remember { mutableStateOf(Tool.AI) }
     var brush by remember { mutableFloatStateOf(26f) }
@@ -351,6 +367,34 @@ fun StaticEditorScreen(nav: Nav, packId: String, uri: Uri, animate: Boolean) {
     var finalSticker by remember { mutableStateOf<Bitmap?>(null) }
     var effect by remember { mutableStateOf(Effect.BOUNCE) }
     var animBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var offsetDp by remember { mutableFloatStateOf(0f) }
+    var addEmoji by remember { mutableStateOf(false) }
+    LaunchedEffect(uri) {
+        try {
+            doc = withContext(Dispatchers.IO) {
+                val src = if (uri == null) Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888) else loadBitmap(ctx, uri)
+                StickerDoc(src) { Fonts.typeface(ctx, it) }.also { if (uri == null) it.scale = 1f }
+            }
+            if (uri == null) { tool = Tool.TEXT; newTextAt = Offset(256f, 256f) }
+        } catch (e: Exception) {
+            error = "No pude abrir esa imagen."
+        }
+    }
+
+    fun saveNow(emojis: List<String>?) {
+        val bmp = finalSticker ?: return
+        scope.launch {
+            busy = true
+            val ok = withContext(Dispatchers.Default) {
+                val webp = if (animate) animBytes!! else Encode.staticSticker(bmp)
+                if (replace != null) { store.replaceSticker(packId, replace, webp); true }
+                else store.addSticker(packId, webp, emojis ?: listOf("😀"), Encode.tray(bmp))
+            }
+            busy = false
+            nav.say(if (!ok) "El pack está lleno" else if (replace != null) "Sticker actualizado" else "¡Pegado!")
+            nav.back()
+        }
+    }
 
     Box(Modifier.fillMaxSize().background(Pop.Paper)) {
         Halftone(base = Pop.Paper, dot = Pop.Yellow)
@@ -374,7 +418,8 @@ fun StaticEditorScreen(nav: Nav, packId: String, uri: Uri, animate: Boolean) {
                             .pointerInput(tool) {
                                 val k = { size.width / 512f }
                                 // Pantalla → coordenadas del sticker (teniendo en cuenta el zoom de la vista).
-                                fun st(p: Offset) = Offset((p.x - vPan.x) / vZoom / k(), (p.y - vPan.y) / vZoom / k())
+                                val off = if (tool == Tool.ERASE || tool == Tool.RESTORE) offsetDp * density else 0f
+                                fun st(p: Offset) = Offset((p.x - vPan.x) / vZoom / k(), (p.y - off - vPan.y) / vZoom / k())
                                 if (tool == Tool.MOVE || tool == Tool.BORDER) {
                                     detectTransformGestures { _, pan, zoom, rot ->
                                         d.offX += pan.x / k() / vZoom; d.offY += pan.y / k() / vZoom
@@ -578,12 +623,30 @@ fun StaticEditorScreen(nav: Nav, packId: String, uri: Uri, animate: Boolean) {
                                 ComicButton("Encajar", small = true, color = Pop.White) { d.fitVisible(); tick++ }
                             }
                         }
-                        Tool.MOVE -> Hint("Arrastra para mover, pellizca para agrandar la imagen y gira con dos dedos.")
+                        Tool.MOVE -> {
+                            Hint("Arrastra para mover, pellizca para agrandar la imagen y gira con dos dedos.")
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ComicButton("↻ 90°", small = true, color = Pop.White) { d.rotation = ((d.rotation / 90f).toInt() + 1) * 90f; tick++ }
+                                ComicButton("Centrar", small = true, color = Pop.White) { d.centre(); tick++ }
+                            }
+                        }
                         Tool.ERASE, Tool.RESTORE -> {
                             Hint((if (tool == Tool.ERASE) "Pasa el dedo para borrar." else "Pasa el dedo para recuperar lo borrado.") + " Con dos dedos haces zoom; la lupa te enseña lo que hay bajo el dedo.")
                             LabeledSlider("Pincel", brush, 6f..90f) { brush = it }
+                            LabeledSlider("Desplazamiento (el punto va por encima del dedo)", offsetDp, 0f..120f) { offsetDp = it }
                         }
-                        Tool.LASSO -> Hint("Dibuja con el dedo el contorno de lo que quieres conservar. Pellizca con dos dedos para acercarte.")
+                        Tool.LASSO -> {
+                            Hint("Dibuja con el dedo el contorno de lo que quieres conservar. Pellizca con dos dedos para acercarte.")
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ComicButton("⬛ Cuadrado", small = true, color = Pop.White) {
+                                    d.clipSticker(APath().apply { addRoundRect(RectF(16f, 16f, 496f, 496f), 36f, 36f, APath.Direction.CW) }); tick++
+                                }
+                                ComicButton("⚪ Círculo", small = true, color = Pop.White) {
+                                    d.clipSticker(APath().apply { addCircle(256f, 256f, 240f, APath.Direction.CW) }); tick++
+                                }
+                                ComicButton("Todo", small = true, color = Pop.Yellow) { d.resetCut(); tick++ }
+                            }
+                        }
                         Tool.WAND -> {
                             Hint("Toca un color para borrar esa zona. O quita el fondo liso de golpe:")
                             LabeledSlider("Tolerancia", tolerance, 5f..120f) { tolerance = it }
@@ -595,7 +658,13 @@ fun StaticEditorScreen(nav: Nav, packId: String, uri: Uri, animate: Boolean) {
                                 }
                             }
                         }
-                        Tool.TEXT -> Hint("Toca el lienzo para añadir texto, toca un texto para editarlo y arrástralo para moverlo.")
+                        Tool.TEXT -> {
+                            Hint("Toca el lienzo para añadir texto o un emoji; toca uno para editarlo y arrástralo para moverlo.")
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ComicButton("Aa Texto", small = true, color = Pop.Yellow) { newTextAt = Offset(256f, 256f) }
+                                ComicButton("😀 Emoji", small = true, color = Pop.White) { addEmoji = true }
+                            }
+                        }
                         Tool.BORDER -> {
                             LabeledSlider("Grosor del borde", d.outline, 0f..28f) { d.outline = it; tick++ }
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -614,12 +683,13 @@ fun StaticEditorScreen(nav: Nav, packId: String, uri: Uri, animate: Boolean) {
                     Modifier.fillMaxWidth().background(Pop.Paper).navigationBarsPadding().padding(16.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    ComicButton("Deshacer", Modifier.weight(1f), color = Pop.White, enabled = d.canUndo() || tick < 0) {
-                        d.undo(); tick++
-                    }
+                    ComicButton("↶", color = Pop.White, enabled = d.canUndo() || tick < 0) { d.undo(); tick++ }
+                    ComicButton("↷", color = Pop.White, enabled = d.canRedo() || tick < 0) { d.redo(); tick++ }
                     ComicButton(if (animate) "Siguiente" else "¡Listo!", Modifier.weight(1f), color = Pop.Red, textColor = Pop.White) {
                         finalSticker = d.render(font)
-                        if (animate) { step = 1; animBytes = null } else emojiAsk = true
+                        if (animate) { step = 1; animBytes = null }
+                        else if (replace != null) saveNow(null)
+                        else emojiAsk = true
                     }
                 }
             } else {
@@ -657,31 +727,26 @@ fun StaticEditorScreen(nav: Nav, packId: String, uri: Uri, animate: Boolean) {
         }
     }
 
-    if (newTextAt != null) TextItemDialog(null, { newTextAt = null }, onDelete = {}) { txt, size, color, comic ->
+    if (newTextAt != null) TextItemDialog(null, { newTextAt = null }, onDelete = {}) { txt, size, color, font, rot ->
         val at = newTextAt!!
-        doc?.texts?.add(TextItem(txt, at.x, at.y, size, color, comic))
+        doc?.texts?.add(TextItem(txt, at.x, at.y, size, color, font, rot))
         newTextAt = null; tick++
     }
     editText?.let { t ->
-        TextItemDialog(t, { editText = null }, onDelete = { doc?.texts?.remove(t); editText = null; tick++ }) { txt, size, color, comic ->
-            t.text = txt; t.size = size; t.color = color; t.comic = comic
+        TextItemDialog(t, { editText = null }, onDelete = { doc?.texts?.remove(t); editText = null; tick++ }) { txt, size, color, font, rot ->
+            t.text = txt; t.size = size; t.color = color; t.font = font; t.rot = rot
             editText = null; tick++
         }
     }
 
+    if (addEmoji) EmojiPickerDialog(emptyList(), { addEmoji = false }) { list ->
+        addEmoji = false
+        list.forEachIndexed { i, e -> doc?.texts?.add(TextItem(e, 256f + i * 60f - (list.size - 1) * 30f, 256f, 150f, AColor.BLACK, Fonts.EMOJI)) }
+        tick++
+    }
     if (emojiAsk) EmojiPickerDialog(listOf("😀"), { emojiAsk = false }) { emojis ->
         emojiAsk = false
-        val bmp = finalSticker ?: return@EmojiPickerDialog
-        scope.launch {
-            busy = true
-            val ok = withContext(Dispatchers.Default) {
-                val webp = if (animate) animBytes!! else Encode.staticSticker(bmp)
-                store.addSticker(packId, webp, emojis, Encode.tray(bmp))
-            }
-            busy = false
-            nav.say(if (ok) "¡Pegado!" else "El pack está lleno")
-            nav.back()
-        }
+        saveNow(emojis)
     }
 }
 
@@ -716,32 +781,45 @@ fun TextItemDialog(
     item: TextItem?,
     onDismiss: () -> Unit,
     onDelete: () -> Unit,
-    onOk: (String, Float, Int, Boolean) -> Unit,
+    onOk: (String, Float, Int, Int, Float) -> Unit,
 ) {
+    val emoji = item?.font == Fonts.EMOJI
     var text by remember { mutableStateOf(item?.text ?: "") }
     var size by remember { mutableFloatStateOf(item?.size ?: 72f) }
     var color by remember { mutableIntStateOf(item?.color ?: AColor.WHITE) }
-    var comic by remember { mutableStateOf(item?.comic ?: true) }
-    ComicDialog(if (item == null) "Texto" else "Editar texto", onDismiss) {
-        ComicField(text, { text = it.take(40) }, "¡Escribe algo!")
-        VSpace(10.dp)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ComicChip("CÓMIC", comic, Pop.Yellow) { comic = true }
-            ComicChip("Normal", !comic, Pop.Yellow) { comic = false }
-        }
-        VSpace(10.dp)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TEXT_COLORS.forEach { c ->
-                Box(
-                    Modifier.size(32.dp).clip(CircleShape).background(Color(c))
-                        .border(if (c == color) 4.dp else 2.dp, Pop.Ink, CircleShape).clickable { color = c },
-                )
+    var font by remember { mutableIntStateOf(item?.font ?: 0) }
+    var rot by remember { mutableFloatStateOf(item?.rot ?: 0f) }
+    ComicDialog(if (emoji) "Emoji" else if (item == null) "Texto" else "Editar texto", onDismiss) {
+        Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
+            if (!emoji) {
+                ComicField(text, { text = it.take(40) }, "¡Escribe algo!")
+                VSpace(10.dp)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Fonts.all.forEachIndexed { i, f ->
+                        Box(
+                            Modifier.comic(if (font == i) Pop.Yellow else Pop.White, corner = 10.dp, shadow = if (font == i) 3.dp else 1.dp, border = 2.dp)
+                                .clickable { font = i }.padding(horizontal = 12.dp, vertical = 6.dp),
+                        ) { Text(f.name, fontFamily = f.family, fontSize = 17.sp, color = Pop.Ink) }
+                    }
+                }
+                VSpace(10.dp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TEXT_COLORS.forEach { c ->
+                        Box(
+                            Modifier.size(32.dp).clip(CircleShape).background(Color(c))
+                                .border(if (c == color) 4.dp else 2.dp, Pop.Ink, CircleShape).clickable { color = c },
+                        )
+                    }
+                }
             }
-        }
-        LabeledSlider("Tamaño", size, 28f..160f) { size = it }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
-            if (item != null) ComicButton("Quitar", color = Pop.White, small = true, onClick = onDelete)
-            ComicButton("Vale", color = Pop.Yellow, small = true, enabled = text.isNotBlank()) { onOk(text.trim(), size, color, comic) }
+            LabeledSlider("Tamaño", size, 28f..260f) { size = it }
+            LabeledSlider("Giro", rot, -180f..180f) { rot = it }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
+                if (item != null) ComicButton("Quitar", color = Pop.White, small = true, onClick = onDelete)
+                ComicButton("Vale", color = Pop.Yellow, small = true, enabled = text.isNotBlank()) {
+                    onOk(text.trim(), size, color, if (emoji) Fonts.EMOJI else font, rot)
+                }
+            }
         }
     }
 }
