@@ -60,11 +60,6 @@ jobs:
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           cp app/build/outputs/apk/release/app-release.apk "Pegote-$VERSION.apk"
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Pegote-${{ env.VERSION }}
-          path: Pegote-${{ env.VERSION }}.apk
-
       - name: Publicar versión
         if: env.SIGNED == '1'
         env:
