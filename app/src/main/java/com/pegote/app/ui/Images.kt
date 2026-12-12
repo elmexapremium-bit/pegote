@@ -22,10 +22,17 @@ import java.nio.ByteBuffer
 /** Miniatura estática de un archivo (primer fotograma si es animado). */
 @Composable
 fun FileThumb(file: File?, modifier: Modifier = Modifier, key: Any? = null, size: Int = 256) {
-    val bmp by produceState<Bitmap?>(null, file?.path, key) {
-        value = if (file == null) null else withContext(Dispatchers.IO) { decodeSampled(file, size) }
+    // Caché en memoria: al hacer scroll o volver a una pantalla no se vuelve a decodificar.
+    val ck = file?.let { "${it.path}:${it.lastModified()}:$size" }
+    val bmp by produceState(ck?.let { thumbCache.get(it) }, ck, key) {
+        if (value != null || file == null || ck == null) return@produceState
+        value = withContext(Dispatchers.IO) { decodeSampled(file, size)?.also { thumbCache.put(ck, it) } }
     }
     bmp?.let { Image(it.asImageBitmap(), null, modifier, contentScale = ContentScale.Fit) }
+}
+
+private val thumbCache = object : android.util.LruCache<String, Bitmap>(32 * 1024 * 1024) {
+    override fun sizeOf(key: String, value: Bitmap) = value.byteCount
 }
 
 fun decodeSampled(file: File, size: Int): Bitmap? {

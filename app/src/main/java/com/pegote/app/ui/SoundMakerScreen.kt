@@ -209,10 +209,18 @@ fun SoundMakerScreen(nav: Nav, sourceSpec: SoundSource) {
         }
     }
 
+    var confirmExit by remember { mutableStateOf(false) }
+    val dirty = audioUri != null || recording
+    fun goBack() { if (progress != null) return; if (dirty) confirmExit = true else nav.back() }
+    androidx.activity.compose.BackHandler(enabled = dirty || progress != null) { goBack() }
+    if (confirmExit) ConfirmDialog("¿Salir sin crear el clip?", "Se perderá el sonido elegido o grabado.", "Salir", { confirmExit = false }) {
+        confirmExit = false; nav.back()
+    }
+
     Box(Modifier.fillMaxSize()) {
         Halftone(base = Pop.Sky, dot = Pop.Ink.copy(alpha = 0.10f))
         Column(Modifier.fillMaxSize()) {
-            ComicTopBar("Con sonido", onBack = { nav.back() })
+            ComicTopBar("Con sonido", onBack = { goBack() })
             val v = visual
             if (v == null) {
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {

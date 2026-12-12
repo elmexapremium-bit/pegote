@@ -32,6 +32,11 @@ object AppUpdater {
             setRequestProperty("User-Agent", "Pegote/${BuildConfig.VERSION_NAME}")
         }
 
+    @Volatile private var launchCheck: UpdateCheck? = null
+
+    /** Una sola comprobación por arranque (la API de GitHub limita las consultas). */
+    suspend fun checkOnce(): UpdateCheck = launchCheck ?: check().also { launchCheck = it }
+
     suspend fun check(): UpdateCheck = withContext(Dispatchers.IO) {
         try {
             val conn = open("https://api.github.com/repos/${BuildConfig.UPDATE_REPO}/releases/latest")

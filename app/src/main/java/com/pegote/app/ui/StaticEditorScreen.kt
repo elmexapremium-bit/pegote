@@ -27,6 +27,7 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -161,8 +162,20 @@ class StickerDoc(val source: Bitmap, private val fontOf: (Int) -> Typeface) {
     fun pushUndo() {
         while (redo.isNotEmpty()) redo.pop().recycle()
         undo.push(work.copy(Bitmap.Config.ARGB_8888, true))
-        while (undo.size > 10) undo.removeLast().recycle()
+        trimUndo()
     }
+
+    // Cada paso guarda la imagen entera: con fotos grandes, 6 pasos ya son bastante memoria.
+    private fun trimUndo() { while (undo.size > 6) undo.removeLast().recycle() }
+
+    /** Sustituye la imagen de trabajo por una ya calculada (guardando la anterior para deshacer). */
+    fun replaceWork(b: Bitmap) {
+        while (redo.isNotEmpty()) redo.pop().recycle()
+        undo.push(work); work = b; trimUndo()
+    }
+
+    /** Anula el trazo recién empezado (al poner el segundo dedo) sin ensuciar "rehacer". */
+    fun cancelStroke() { if (undo.isNotEmpty()) { work.recycle(); work = undo.pop() } }
 
     fun canUndo() = undo.isNotEmpty()
     fun undo() { if (undo.isNotEmpty()) { redo.push(work); work = undo.pop() } }
@@ -216,26 +229,30 @@ class StickerDoc(val source: Bitmap, private val fontOf: (Int) -> Typeface) {
         work = out
     }
 
-    /** Borra la zona del mismo color conectada al punto (varita mágica). */
-    fun wand(ix: Int, iy: Int, tolerance: Int) {
-        if (ix !in 0 until work.width || iy !in 0 until work.height) return
-        floodErase(listOf(ix to iy), tolerance)
+    /**
+     * Varita mágica: devuelve una copia con la zona del mismo color borrada (o null si el punto está fuera).
+     * Se calcula sobre una copia en segundo plano; la imagen visible no se toca hasta aplicar el resultado.
+     */
+    fun wandResult(ix: Int, iy: Int, tolerance: Int): Bitmap? {
+        if (ix !in 0 until work.width || iy !in 0 until work.height) return null
+        return floodErase(listOf(ix to iy), tolerance)
     }
 
     /** Quita el fondo liso partiendo de todos los bordes de la imagen. */
-    fun autoBackground(tolerance: Int) {
+    fun autoBackgroundResult(tolerance: Int): Bitmap {
         val seeds = mutableListOf<Pair<Int, Int>>()
         val w = work.width; val h = work.height
         val step = max(1, min(w, h) / 40)
         for (x in 0 until w step step) { seeds += x to 0; seeds += x to h - 1 }
         for (y in 0 until h step step) { seeds += 0 to y; seeds += w - 1 to y }
-        floodErase(seeds, tolerance)
+        return floodErase(seeds, tolerance)
     }
 
-    private fun floodErase(seeds: List<Pair<Int, Int>>, tol: Int) {
-        val w = work.width; val h = work.height
+    private fun floodErase(seeds: List<Pair<Int, Int>>, tol: Int): Bitmap {
+        val src = work
+        val w = src.width; val h = src.height
         val px = IntArray(w * h)
-        work.getPixels(px, 0, w, 0, 0, w, h)
+        src.getPixels(px, 0, w, 0, 0, w, h)
         val seen = BooleanArray(w * h)
         val stack = IntArray(w * h)
         var sp: Int
@@ -258,7 +275,7 @@ class StickerDoc(val source: Bitmap, private val fontOf: (Int) -> Typeface) {
                 if (y < h - 1 && !seen[i + w]) { seen[i + w] = true; stack[sp++] = i + w }
             }
         }
-        work.setPixels(px, 0, w, 0, 0, w, h)
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888).copy(Bitmap.Config.ARGB_8888, true)
     }
 
     private fun close(a: Int, b: Int, tol: Int): Boolean {
@@ -298,8 +315,8 @@ class StickerDoc(val source: Bitmap, private val fontOf: (Int) -> Typeface) {
         c.restore()
     }
 
-    fun draw(c: ACanvas, comicFont: Typeface?) {
-        if (outline > 0f) {
+    fun draw(c: ACanvas, comicFont: Typeface?, withOutline: Boolean = true) {
+        if (outline > 0f && withOutline) {
             val shadow = Paint().apply { colorFilter = PorterDuffColorFilter(AColor.argb(60, 0, 0, 0), PorterDuff.Mode.SRC_IN) }
             ring(c, outline, outline * 0.3f, outline * 0.5f, shadow, comicFont)
             val col = Paint().apply { colorFilter = PorterDuffColorFilter(outlineColor, PorterDuff.Mode.SRC_IN) }
@@ -357,6 +374,8 @@ fun StaticEditorScreen(nav: Nav, packId: String, uri: Uri?, animate: Boolean, re
     var cursor by remember { mutableStateOf<Offset?>(null) } // en coordenadas del sticker
     var vZoom by remember { mutableFloatStateOf(1f) }
     var vPan by remember { mutableStateOf(Offset.Zero) }
+    var canvasPx by remember { mutableIntStateOf(1) }
+    var confirmExit by remember { mutableStateOf(false) }
     var editText by remember { mutableStateOf<TextItem?>(null) }
     var newTextAt by remember { mutableStateOf<Offset?>(null) }
     var step by remember { mutableIntStateOf(0) } // 0 = editar, 1 = efecto (animado)
@@ -383,10 +402,11 @@ fun StaticEditorScreen(nav: Nav, packId: String, uri: Uri?, animate: Boolean, re
 
     fun saveNow(emojis: List<String>?) {
         val bmp = finalSticker ?: return
+        val anim = animBytes
         scope.launch {
             busy = true
             val ok = withContext(Dispatchers.Default) {
-                val webp = if (animate) animBytes!! else Encode.staticSticker(bmp)
+                val webp = if (animate) anim ?: return@withContext false else Encode.staticSticker(bmp)
                 if (replace != null) { store.replaceSticker(packId, replace, webp); true }
                 else store.addSticker(packId, webp, emojis ?: listOf("😀"), Encode.tray(bmp))
             }
@@ -396,10 +416,15 @@ fun StaticEditorScreen(nav: Nav, packId: String, uri: Uri?, animate: Boolean, re
         }
     }
 
+    // Salir sin guardar pide confirmación si ya se ha tocado algo.
+    val dirty = tick > 0 || (doc?.texts?.isNotEmpty() == true)
+    fun goBack() { if (step == 1) step = 0 else if (dirty) confirmExit = true else nav.back() }
+    androidx.activity.compose.BackHandler(enabled = step == 1 || dirty) { goBack() }
+
     Box(Modifier.fillMaxSize().background(Pop.Paper)) {
         Halftone(base = Pop.Paper, dot = Pop.Yellow)
         Column(Modifier.fillMaxSize()) {
-            ComicTopBar(if (step == 0) "Editar" else "Efecto", onBack = { if (step == 1) step = 0 else nav.back() })
+            ComicTopBar(if (step == 0) "Editar" else "Efecto", onBack = { goBack() })
             val d = doc
             if (d == null) {
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
@@ -414,7 +439,7 @@ fun StaticEditorScreen(nav: Nav, packId: String, uri: Uri?, animate: Boolean, re
                         .comic(Pop.White, corner = 16.dp, shadow = 6.dp).checker(14.dp),
                 ) {
                     Canvas(
-                        Modifier.fillMaxSize().clipToBounds()
+                        Modifier.fillMaxSize().clipToBounds().onSizeChanged { canvasPx = it.width }
                             .pointerInput(tool) {
                                 val k = { size.width / 512f }
                                 // Pantalla → coordenadas del sticker (teniendo en cuenta el zoom de la vista).
@@ -456,7 +481,7 @@ fun StaticEditorScreen(nav: Nav, packId: String, uri: Uri?, animate: Boolean, re
                                             if (!multi) {
                                                 multi = true
                                                 // El trazo empezado con el primer dedo se anula.
-                                                if (tool == Tool.ERASE || tool == Tool.RESTORE) d.undo()
+                                                if (tool == Tool.ERASE || tool == Tool.RESTORE) d.cancelStroke()
                                                 lassoPts = emptyList(); cursor = null; tick++
                                             }
                                             val z = ev.calculateZoom()
@@ -498,21 +523,23 @@ fun StaticEditorScreen(nav: Nav, packId: String, uri: Uri?, animate: Boolean, re
                                             val q = d.toImage(lastS.x, lastS.y)
                                             scope.launch {
                                                 busy = true
-                                                val ok = withContext(Dispatchers.Default) {
+                                                val m = withContext(Dispatchers.Default) {
                                                     try {
-                                                        val m = Ai.objectMask(d.source, q[0], q[1]).toAlpha(d.source.width, d.source.height)
-                                                        d.pushUndo(); d.applyMask(m, union = d.aiKept); m.recycle(); true
-                                                    } catch (e: Throwable) { false }
+                                                        Ai.objectMask(d.source, q[0], q[1]).toAlpha(d.source.width, d.source.height)
+                                                    } catch (e: Throwable) { null }
                                                 }
+                                                // Se aplica en el hilo principal: nunca mientras se está dibujando la imagen.
+                                                if (m != null) { d.pushUndo(); d.applyMask(m, union = d.aiKept); m.recycle() }
                                                 busy = false; tick++
-                                                if (!ok) nav.say("La IA no ha podido con esta imagen")
+                                                if (m == null) nav.say("La IA no ha podido con esta imagen")
                                             }
                                         }
                                         Tool.WAND -> if (tap) {
                                             val q = d.toImage(lastS.x, lastS.y)
                                             scope.launch {
                                                 busy = true
-                                                withContext(Dispatchers.Default) { d.pushUndo(); d.wand(q[0].toInt(), q[1].toInt(), tolerance.toInt()) }
+                                                val r = withContext(Dispatchers.Default) { d.wandResult(q[0].toInt(), q[1].toInt(), tolerance.toInt()) }
+                                                if (r != null) d.replaceWork(r)
                                                 busy = false; tick++
                                             }
                                         }
@@ -532,7 +559,8 @@ fun StaticEditorScreen(nav: Nav, packId: String, uri: Uri?, animate: Boolean, re
                         val lineW = 2.dp.toPx()
                         // Escena en coordenadas del sticker, con la escala total indicada.
                         fun scene(nc: android.graphics.Canvas, total: Float) {
-                            d.draw(nc, font)
+                            // Mientras el dedo dibuja se omite el borde: es lo más costoso y así va fluido.
+                            d.draw(nc, font, withOutline = cursor == null && lassoPts.isEmpty())
                             if (lassoPts.size > 1) {
                                 val path = APath().apply {
                                     moveTo(lassoPts[0].x, lassoPts[0].y)
@@ -581,17 +609,32 @@ fun StaticEditorScreen(nav: Nav, packId: String, uri: Uri?, animate: Boolean, re
                         Modifier.align(Alignment.BottomEnd).padding(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        ZoomBtn("+") { val nz = (vZoom * 1.5f).coerceAtMost(10f); vPan = vPan * (nz / vZoom); vZoom = nz }
-                        ZoomBtn("−") {
-                            val nz = (vZoom / 1.5f).coerceAtLeast(1f); vPan = if (nz == 1f) Offset.Zero else vPan * (nz / vZoom); vZoom = nz
+                        // Zoom hacia el centro de lo que se está viendo.
+                        fun zoomTo(nz: Float) {
+                            val w = canvasPx.toFloat()
+                            val c = Offset(w / 2, w / 2)
+                            val np = c - (c - vPan) * (nz / vZoom)
+                            vPan = if (nz <= 1f) Offset.Zero else Offset(np.x.coerceIn(w * (1 - nz), 0f), np.y.coerceIn(w * (1 - nz), 0f))
+                            vZoom = nz
                         }
+                        ZoomBtn("+") { zoomTo((vZoom * 1.5f).coerceAtMost(10f)) }
+                        ZoomBtn("−") { zoomTo((vZoom / 1.5f).coerceAtLeast(1f)) }
                         if (vZoom > 1f) ZoomBtn("1:1") { vZoom = 1f; vPan = Offset.Zero }
                     }
                     if (vZoom > 1f) Box(
                         Modifier.align(Alignment.TopStart).padding(8.dp).comic(Pop.Yellow, corner = 6.dp, shadow = 2.dp, border = 2.dp)
                             .padding(horizontal = 6.dp, vertical = 2.dp),
                     ) { Text("×${"%.1f".format(vZoom)}", fontWeight = FontWeight.Black, fontSize = 12.sp) }
-                    if (busy) CircularProgressIndicator(Modifier.align(Alignment.Center), color = Pop.Red)
+                    if (busy) Box(
+                        // Mientras la IA o la varita trabajan, el lienzo no acepta toques.
+                        Modifier.matchParentSize().background(Color.White.copy(alpha = 0.35f)).pointerInput(Unit) {
+                            awaitEachGesture {
+                                awaitFirstDown()
+                                do { val e = awaitPointerEvent(); e.changes.forEach { it.consume() } } while (e.changes.any { it.pressed })
+                            }
+                        },
+                        contentAlignment = Alignment.Center,
+                    ) { CircularProgressIndicator(color = Pop.Red) }
                 }
                 VSpace(14.dp)
                 // Herramientas
@@ -608,16 +651,14 @@ fun StaticEditorScreen(nav: Nav, packId: String, uri: Uri?, animate: Boolean, re
                             Hint("Toca a la persona, mascota u objeto que quieras quedarte. Toca más cosas para añadirlas. Luego repasa con Borrar o Recuperar.")
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 ComicButton("🧍 Recortar persona", small = true, color = Pop.Sky) {
-                                    scope.launch {
+                                    if (!busy) scope.launch {
                                         busy = true
-                                        val ok = withContext(Dispatchers.Default) {
-                                            try {
-                                                val m = Ai.personMask(d.source).toAlpha(d.source.width, d.source.height)
-                                                d.pushUndo(); d.applyMask(m, union = false); m.recycle(); d.fitVisible(); true
-                                            } catch (e: Throwable) { false }
+                                        val m = withContext(Dispatchers.Default) {
+                                            try { Ai.personMask(d.source).toAlpha(d.source.width, d.source.height) } catch (e: Throwable) { null }
                                         }
+                                        if (m != null) { d.pushUndo(); d.applyMask(m, union = false); m.recycle(); d.fitVisible() }
                                         busy = false; tick++
-                                        nav.say(if (ok) "¡Recortado! Repasa los bordes si hace falta" else "No he encontrado a nadie")
+                                        nav.say(if (m != null) "¡Recortado! Repasa los bordes si hace falta" else "No he encontrado a nadie")
                                     }
                                 }
                                 ComicButton("Encajar", small = true, color = Pop.White) { d.fitVisible(); tick++ }
@@ -651,9 +692,10 @@ fun StaticEditorScreen(nav: Nav, packId: String, uri: Uri?, animate: Boolean, re
                             Hint("Toca un color para borrar esa zona. O quita el fondo liso de golpe:")
                             LabeledSlider("Tolerancia", tolerance, 5f..120f) { tolerance = it }
                             ComicButton("Quitar fondo", small = true, color = Pop.Sky) {
-                                scope.launch {
+                                if (!busy) scope.launch {
                                     busy = true
-                                    withContext(Dispatchers.Default) { d.pushUndo(); d.autoBackground(tolerance.toInt()) }
+                                    val r = withContext(Dispatchers.Default) { d.autoBackgroundResult(tolerance.toInt()) }
+                                    d.replaceWork(r)
                                     busy = false; tick++
                                 }
                             }
@@ -683,9 +725,9 @@ fun StaticEditorScreen(nav: Nav, packId: String, uri: Uri?, animate: Boolean, re
                     Modifier.fillMaxWidth().background(Pop.Paper).navigationBarsPadding().padding(16.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    ComicButton("↶", color = Pop.White, enabled = d.canUndo() || tick < 0) { d.undo(); tick++ }
-                    ComicButton("↷", color = Pop.White, enabled = d.canRedo() || tick < 0) { d.redo(); tick++ }
-                    ComicButton(if (animate) "Siguiente" else "¡Listo!", Modifier.weight(1f), color = Pop.Red, textColor = Pop.White) {
+                    ComicButton("↶", color = Pop.White, enabled = !busy && (d.canUndo() || tick < 0)) { d.undo(); tick++ }
+                    ComicButton("↷", color = Pop.White, enabled = !busy && (d.canRedo() || tick < 0)) { d.redo(); tick++ }
+                    ComicButton(if (animate) "Siguiente" else "¡Listo!", Modifier.weight(1f), color = Pop.Red, textColor = Pop.White, enabled = !busy) {
                         finalSticker = d.render(font)
                         if (animate) { step = 1; animBytes = null }
                         else if (replace != null) saveNow(null)
@@ -698,8 +740,13 @@ fun StaticEditorScreen(nav: Nav, packId: String, uri: Uri?, animate: Boolean, re
                 LaunchedEffect(effect) {
                     animBytes = null
                     animBytes = withContext(Dispatchers.Default) {
-                        Encode.animated(effect.durationMs, 15, { t -> effect.frame(base, t.toFloat() / effect.durationMs) }).bytes
+                        try {
+                            Encode.animated(effect.durationMs, 15, { t -> effect.frame(base, t.toFloat() / effect.durationMs) }).bytes
+                        } catch (e: Exception) {
+                            null
+                        }
                     }
+                    if (animBytes == null) nav.say("Este efecto no ha salido; prueba con otro")
                 }
                 Box(
                     Modifier.padding(horizontal = 18.dp).fillMaxWidth().aspectRatio(1f)
@@ -739,6 +786,9 @@ fun StaticEditorScreen(nav: Nav, packId: String, uri: Uri?, animate: Boolean, re
         }
     }
 
+    if (confirmExit) ConfirmDialog("¿Salir sin guardar?", "Perderás los cambios de este sticker.", "Salir", { confirmExit = false }) {
+        confirmExit = false; nav.back()
+    }
     if (addEmoji) EmojiPickerDialog(emptyList(), { addEmoji = false }) { list ->
         addEmoji = false
         list.forEachIndexed { i, e -> doc?.texts?.add(TextItem(e, 256f + i * 60f - (list.size - 1) * 30f, 256f, 150f, AColor.BLACK, Fonts.EMOJI)) }

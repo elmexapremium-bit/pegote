@@ -92,7 +92,11 @@ object Encode {
                 if (bytes.size > Limits.ANIMATED_MAX * 3) break
             }
         }
-        return last ?: throw IllegalStateException("No se pudo codificar")
+        // Aún demasiado grande: se acorta a la mitad (WhatsApp rechazaría el pack entero con uno de más de 500 KB).
+        val res = last ?: throw IllegalStateException("No se pudo codificar")
+        if (res.bytes.size > Limits.ANIMATED_MAX && dur > 600) return animated(dur / 2, fps, frameAt, onProgress)
+        if (res.bytes.size > Limits.ANIMATED_MAX) throw IllegalStateException("Demasiado detalle para 500 KB: prueba con un tramo más corto.")
+        return res
     }
 
     /** Encaja cualquier imagen en el lienzo 512×512 transparente. */

@@ -182,18 +182,20 @@ fun ComicTitle(
     fill: Color = Pop.White,
     outline: Color = Pop.Ink,
     align: TextAlign = TextAlign.Start,
+    maxLines: Int = Int.MAX_VALUE,
 ) {
+    val ov = androidx.compose.ui.text.style.TextOverflow.Ellipsis
     Box(modifier) {
         Text(
             text, fontFamily = Bangers, fontSize = size, color = outline, textAlign = align,
-            style = TextStyle(drawStyle = Stroke(width = 9f)),
+            style = TextStyle(drawStyle = Stroke(width = 9f)), maxLines = maxLines, overflow = ov,
             modifier = Modifier.offset(3.dp, 3.dp),
         )
         Text(
             text, fontFamily = Bangers, fontSize = size, color = outline, textAlign = align,
-            style = TextStyle(drawStyle = Stroke(width = 9f)),
+            style = TextStyle(drawStyle = Stroke(width = 9f)), maxLines = maxLines, overflow = ov,
         )
-        Text(text, fontFamily = Bangers, fontSize = size, color = fill, textAlign = align)
+        Text(text, fontFamily = Bangers, fontSize = size, color = fill, textAlign = align, maxLines = maxLines, overflow = ov)
     }
 }
 
@@ -267,7 +269,7 @@ fun ComicTopBar(
             RoundIconButton(Icons.AutoMirrored.Rounded.ArrowBack, desc = "Atrás", onClick = onBack)
             Spacer(Modifier.width(12.dp))
         }
-        ComicTitle(title, Modifier.weight(1f), size = 30.sp)
+        ComicTitle(title, Modifier.weight(1f), size = 30.sp, maxLines = 1)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), content = actions)
     }
 }

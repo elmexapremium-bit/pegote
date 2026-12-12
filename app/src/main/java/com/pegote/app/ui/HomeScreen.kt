@@ -85,7 +85,7 @@ fun HomeScreen(nav: Nav) {
     var dl by remember { mutableStateOf<Float?>(null) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     androidx.compose.runtime.LaunchedEffect(Unit) {
-        (com.pegote.app.update.AppUpdater.check() as? com.pegote.app.update.UpdateCheck.Available)?.let { update = it.release }
+        (com.pegote.app.update.AppUpdater.checkOnce() as? com.pegote.app.update.UpdateCheck.Available)?.let { update = it.release }
     }
 
     val pickVideo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->

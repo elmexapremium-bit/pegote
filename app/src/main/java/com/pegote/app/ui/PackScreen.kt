@@ -86,7 +86,7 @@ fun PackScreen(nav: Nav, packId: String) {
         value = pack.ready && withContext(Dispatchers.IO) { WhatsApp.isAdded(ctx, pack.id) }
     }
 
-    var withEffect by remember { mutableStateOf(false) }
+    var withEffect by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             val gif = ctx.contentResolver.getType(uri) == "image/gif"
@@ -94,7 +94,8 @@ fun PackScreen(nav: Nav, packId: String) {
             else nav.go(Screen.StaticEditor(pack.id, uri, animate = withEffect))
         }
     }
-    var camUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    // Guardado aunque Android cierre la app mientras está abierta la cámara.
+    var camUri by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<android.net.Uri?>(null) }
     val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         val u = camUri
         if (ok && u != null) nav.go(Screen.StaticEditor(pack.id, u, animate = withEffect))
@@ -171,6 +172,7 @@ fun PackScreen(nav: Nav, packId: String) {
                             .padding(6.dp),
                     ) {
                         FileThumb(File(dir, s.file), Modifier.fillMaxSize(), size = 200)
+                        if (s.animated) Box(Modifier.align(Alignment.TopStart)) { Badge("▶", Pop.Pink) }
                         Text(
                             s.emojis.firstOrNull() ?: "", fontSize = 14.sp,
                             modifier = Modifier.align(Alignment.BottomEnd),
@@ -371,8 +373,8 @@ private fun StickerSheet(
 
 fun shareFile(ctx: Context, file: File, mime: String) {
     val dir = File(ctx.cacheDir, "share").apply { mkdirs() }
-    val copy = File(dir, file.name)
-    file.copyTo(copy, overwrite = true)
+    // Si ya está en la carpeta compartida se usa tal cual (copiarlo sobre sí mismo lo borraba).
+    val copy = if (file.parentFile?.canonicalPath == dir.canonicalPath) file else File(dir, file.name).also { file.copyTo(it, overwrite = true) }
     val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", copy)
     ctx.startActivity(
         Intent.createChooser(

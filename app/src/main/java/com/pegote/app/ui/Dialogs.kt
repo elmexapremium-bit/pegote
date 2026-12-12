@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -40,7 +41,11 @@ import java.io.File
 @Composable
 fun ComicDialog(title: String, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     Dialog(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().comic(Pop.Paper, corner = 18.dp, shadow = 7.dp).padding(18.dp)) {
+        // Con scroll: en móviles pequeños los diálogos largos no se cortan.
+        Column(
+            Modifier.fillMaxWidth().comic(Pop.Paper, corner = 18.dp, shadow = 7.dp)
+                .verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(18.dp),
+        ) {
             ComicTitle(title, size = 28.sp, fill = Pop.Yellow)
             VSpace(12.dp)
             content()

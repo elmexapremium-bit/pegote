@@ -38,8 +38,12 @@ class VideoSource(ctx: Context, uri: Uri) : FrameSource {
     override val height = if (rot % 180 == 0) rawH else rawW
     val hasAudio = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
 
+    private var released = false
+
     @Synchronized
     override fun frameAt(ms: Int): Bitmap? {
+        // Si la pantalla se cerró mientras se generaba, no se usa el lector ya liberado.
+        if (released) return null
         // Tamaño reducido: suficiente para 512 y mucho más rápido.
         val s = min(1f, 720f / max(width, height))
         val tw = (width * s).toInt().coerceAtLeast(2)
@@ -49,7 +53,7 @@ class VideoSource(ctx: Context, uri: Uri) : FrameSource {
     }
 
     @Synchronized
-    override fun release() = r.release()
+    override fun release() { if (!released) { released = true; r.release() } }
 }
 
 @Suppress("DEPRECATION")

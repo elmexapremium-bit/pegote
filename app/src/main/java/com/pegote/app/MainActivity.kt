@@ -71,10 +71,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // La app siempre es clara (fondo amarillo): iconos de barra oscuros también en modo oscuro.
+        enableEdgeToEdge(
+            statusBarStyle = androidx.activity.SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = androidx.activity.SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+        )
         com.pegote.app.media.Ai.init(this)
         Compose512.setFont(androidx.core.content.res.ResourcesCompat.getFont(this, R.font.bangers))
-        handleShare(intent)
+        if (savedInstanceState == null) handleShare(intent)
         setContent {
             PegoteTheme {
                 LaunchedEffect(Unit) {

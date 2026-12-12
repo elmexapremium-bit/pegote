@@ -96,6 +96,11 @@ fun AnimEditorScreen(nav: Nav, packId: String, uri: Uri, gif: Boolean) {
     var result by remember { mutableStateOf<ByteArray?>(null) }
     var emojiAsk by remember { mutableStateOf(false) }
 
+    var confirmExit by remember { mutableStateOf(false) }
+    // Si ya hay un sticker generado sin guardar, salir pide confirmación.
+    fun goBack() { if (result != null) confirmExit = true else nav.back() }
+    androidx.activity.compose.BackHandler(enabled = result != null) { goBack() }
+
     val src = source
     LaunchedEffect(src) {
         if (src != null) { start = 0f; end = min(src.durationMs, 3000).toFloat() }
@@ -111,7 +116,7 @@ fun AnimEditorScreen(nav: Nav, packId: String, uri: Uri, gif: Boolean) {
     Box(Modifier.fillMaxSize()) {
         Halftone(base = Pop.Pink, dot = Pop.Ink.copy(alpha = 0.10f))
         Column(Modifier.fillMaxSize()) {
-            ComicTopBar(if (gif) "Desde GIF" else "Desde vídeo", onBack = { nav.back() })
+            ComicTopBar(if (gif) "Desde GIF" else "Desde vídeo", onBack = { goBack() })
             if (src == null) {
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                     if (error != null) Text(error!!, fontWeight = FontWeight.Bold) else CircularProgressIndicator(color = Pop.Ink)
@@ -233,6 +238,9 @@ fun AnimEditorScreen(nav: Nav, packId: String, uri: Uri, gif: Boolean) {
         }
     }
 
+    if (confirmExit) ConfirmDialog("¿Salir sin guardar?", "El sticker generado se perderá.", "Salir", { confirmExit = false }) {
+        confirmExit = false; nav.back()
+    }
     if (captionEdit) TextInputDialog("Texto", layout.caption, "¡Escribe algo!", { captionEdit = false }) {
         layout = layout.copy(caption = it.trim()); captionEdit = false; result = null
     }
