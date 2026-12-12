@@ -149,6 +149,9 @@ fun ExploreTab(nav: Nav) {
     var query by rememberSaveable { mutableStateOf("") }
     val selection = remember { mutableStateMapOf<String, ExploreItem>() }
     var adding by remember { mutableStateOf<List<ExploreItem>?>(null) }
+    val ctx = LocalContext.current
+    val adult = remember { SignalStickers.showAdult(ctx) }
+    if (!adult && source == 3) source = 0
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -158,20 +161,23 @@ fun ExploreTab(nav: Nav) {
             ComicChip("📦 Packs de Signal", source == 0, Pop.Sky) { source = 0 }
             ComicChip("🎞️ Emojis animados", source == 1, Pop.Pink) { source = 1 }
             ComicChip("🧸 Emojis 3D", source == 2, Pop.Mint) { source = 2 }
+            // Pestaña aparte para +18 (solo si se activó en Ajustes): así no se mezclan con el resto.
+            if (adult) ComicChip("🔞 +18", source == 3, Pop.Red) { source = 3 }
         }
         ComicField(
             query, { query = it.take(40) },
-            if (source == 0) "Buscar packs (gato, meme, anime…)" else "Buscar emoji (risa, corazón, perro…)",
+            if (source == 0 || source == 3) "Buscar packs (gato, meme, anime…)" else "Buscar emoji (risa, corazón, perro…)",
             Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
         )
         Box(Modifier.weight(1f)) {
             when (source) {
-                0 -> SignalList(nav, query)
+                0 -> SignalList(nav, query, adultOnly = false)
+                3 -> SignalList(nav, query, adultOnly = true)
                 1 -> NotoGrid(query, selection)
                 else -> FluentGrid(query, selection)
             }
         }
-        if (selection.isNotEmpty() && source != 0) {
+        if (selection.isNotEmpty() && (source == 1 || source == 2)) {
             Row(
                 Modifier.fillMaxWidth().background(Pop.Paper).navigationBarsPadding().padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -204,14 +210,15 @@ private fun Loading(error: String?) {
 }
 
 @Composable
-private fun SignalList(nav: Nav, query: String) {
+private fun SignalList(nav: Nav, query: String, adultOnly: Boolean) {
     val ctx = LocalContext.current
     var error by remember { mutableStateOf<String?>(null) }
     val packs by produceState(SignalStickers.cached(ctx)) {
         if (value != null) return@produceState
         value = try { SignalStickers.list(ctx) } catch (e: Exception) { error = "No hay conexión con la galería. Prueba más tarde."; null }
     }
-    val all = packs ?: return Loading(error)
+    val loaded = packs ?: return Loading(error)
+    val all = remember(loaded, adultOnly) { loaded.filter { it.nsfw == adultOnly } }
     val q = norm(query.trim())
     val shown = remember(all, q) {
         if (q.isEmpty()) all else all.filter { p -> norm(p.title).contains(q) || norm(p.author).contains(q) || p.tags.any { norm(it).contains(q) } }
